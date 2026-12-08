@@ -52,11 +52,11 @@ Read in files to be reformatted.
 
 Read in data 
 ```{r}
-data<-read_csv("data/size/growth.csv")%>%select(!initials)
+data<-read_csv("data/size/growth.csv")%>%dplyr::select(!initials)
 
 data<-data%>%mutate(date=as.factor(date))
 
-metadata<-read_xlsx("data/metadata/experiment_metadata.xlsx")%>%select(!starting_oysters)%>%select(!`20260107_split`)%>%select(!`20260528_subsample_tag`)
+metadata<-read_xlsx("data/metadata/experiment_metadata.xlsx")%>%dplyr::select(!starting_oysters)%>%dplyr::select(!`20260107_split`)%>%dplyr::select(!`20260528_subsample_tag`)
 ```
 
 Join data together. 
@@ -109,7 +109,19 @@ data<-data%>%
 ```{r}
 plot1a<-data%>%
   
-  ggplot(aes(x=date, y=volume.mm3, color=treatment))+
+  ggplot(aes(x=date, y=length.mm, color=treatment))+
+  facet_wrap(~tag, nrow=2)+
+  geom_point(position=position_dodge(0.75))+
+  geom_smooth(aes(group=treatment))+
+  scale_color_manual(values=c("cyan3", "coral"))+
+  ylab("Volume (mm3)")+
+  xlab("Date")+
+  theme_classic()+
+  theme(axis.text.x=element_text(angle=45, hjust=1)); plot1a
+
+plot1a<-data%>%
+  
+  ggplot(aes(x=date, y=width.mm, color=treatment))+
   facet_wrap(~tag, nrow=2)+
   geom_point(position=position_dodge(0.75))+
   geom_smooth(aes(group=treatment))+
@@ -123,7 +135,7 @@ plot1a<-data%>%
 ```{r}
 plot1a<-data%>%
   
-  ggplot(aes(x=as.numeric(days), y=volume.mm3, color=treatment))+
+  ggplot(aes(x=as.numeric(days), y=length.mm, color=treatment))+
   facet_wrap(~tag, nrow=2)+
   geom_point(position=position_dodge(0.75))+
   geom_smooth(aes(group=treatment))+
@@ -133,7 +145,19 @@ plot1a<-data%>%
   theme_classic()+
   theme(axis.text.x=element_text(angle=45, hjust=1)); plot1a
 
-ggsave(plot1a, filename="figures/size/tag_size.png", width=18, height=7)
+plot1a<-data%>%
+  
+  ggplot(aes(x=as.numeric(days), y=width.mm, color=treatment))+
+  facet_wrap(~tag, nrow=2)+
+  geom_point(position=position_dodge(0.75))+
+  geom_smooth(aes(group=treatment))+
+  scale_color_manual(values=c("cyan3", "coral"))+
+  ylab("Volume (mm3)")+
+  xlab("Days")+
+  theme_classic()+
+  theme(axis.text.x=element_text(angle=45, hjust=1)); plot1a
+
+#ggsave(plot1a, filename="figures/size/tag_size.png", width=18, height=7)
 ```
 
 We are missing photos of tags 76, 77, 78, and 79 (YC24-099) from the initial time point. 
@@ -141,48 +165,63 @@ We are missing photos of tags 76, 77, 78, and 79 (YC24-099) from the initial tim
 ```{r}
 plot1a<-data%>%
   
-  ggplot(aes(x=as.numeric(days), y=volume.mm3, color=treatment))+
+  ggplot(aes(x=as.numeric(days), y=length.mm, color=treatment))+
   facet_wrap(~family, nrow=2)+
   geom_point(position=position_dodge(0.75))+
-  geom_smooth(aes(group=treatment), method="lm")+
+  geom_smooth(aes(group=treatment), method="loess")+
   scale_color_manual(values=c("cyan3", "coral"))+
   scale_fill_manual(values=c("cyan3", "coral"))+
-  ylab("Volume (mm3)")+
+  ylab("Length (mm)")+
   xlab("Days")+
   theme_classic()+
   theme(axis.text.x=element_text(angle=45, hjust=1)); plot1a
 
-ggsave(plot1a, filename="figures/size/family_treatment_size.png", width=12, height=6)
+ggsave(plot1a, filename="figures/size/family_treatment_length.png", width=12, height=6)
+
+plot1a<-data%>%
+  
+  ggplot(aes(x=as.numeric(days), y=width.mm, color=treatment))+
+  facet_wrap(~family, nrow=2)+
+  geom_point(position=position_dodge(0.75))+
+  geom_smooth(aes(group=treatment), method="loess")+
+  scale_color_manual(values=c("cyan3", "coral"))+
+  scale_fill_manual(values=c("cyan3", "coral"))+
+  ylab("Width (mm)")+
+  xlab("Days")+
+  theme_classic()+
+  theme(axis.text.x=element_text(angle=45, hjust=1)); plot1a
+
+ggsave(plot1a, filename="figures/size/family_treatment_width.png", width=12, height=6)
 ```
 
 ```{r}
 plot1a<-data%>%
   
-  ggplot(aes(x=as.factor(days), y=(volume.mm3), color=treatment))+
+  ggplot(aes(x=as.factor(days), y=(length.mm), color=treatment))+
   facet_wrap(~family, nrow=2)+
   geom_boxplot(position=position_dodge(0.65))+
   geom_point(position=position_jitterdodge(0.1))+
   scale_color_manual(values=c("cyan3", "coral"))+
-  ylab("Volume (mm3)")+
+  ylab("Length (mm)")+
   xlab("Days")+
   theme_classic()+
   theme(axis.text.x=element_text(angle=45, hjust=1)); plot1a
 
-ggsave(plot1a, filename="figures/size/family_treatment_size_box.png", width=12, height=7)
+ggsave(plot1a, filename="figures/size/family_treatment_length_box.png", width=12, height=7)
 
 plot1a<-data%>%
   
-  ggplot(aes(x=as.factor(days), y=(volume.mm3)^(1/4), color=treatment))+
+  ggplot(aes(x=as.factor(days), y=(width.mm), color=treatment))+
   facet_wrap(~family, nrow=2)+
   geom_boxplot(position=position_dodge(0.65))+
   geom_point(position=position_jitterdodge(0.1))+
   scale_color_manual(values=c("cyan3", "coral"))+
-  ylab("Volume (mm3) ^ (1/4)")+
+  ylab("Width (mm)")+
   xlab("Days")+
   theme_classic()+
   theme(axis.text.x=element_text(angle=45, hjust=1)); plot1a
 
-ggsave(plot1a, filename="figures/size/family_treatment_size_box_transformed.png", width=12, height=7)
+ggsave(plot1a, filename="figures/size/family_treatment_width_box.png", width=12, height=7)
 ```
 
 Look at only final size. 
@@ -191,27 +230,41 @@ Look at only final size.
 plot2<-data%>%
   filter(date=="20260814")%>%
   
-  ggplot(aes(x=family, y=(volume.mm3), color=treatment))+
+  ggplot(aes(x=family, y=(length.mm), color=treatment))+
   geom_boxplot()+
   geom_point(position=position_jitterdodge(0.1))+
   scale_color_manual(values=c("cyan3", "coral"))+
-  ylab("Volume (mm3)")+
+  ylab("Length (mm)")+
   xlab("Family")+
   theme_classic()+
   theme(axis.text.x=element_text(angle=45, hjust=1)); plot2
 
-ggsave(plot2, filename="figures/size/final_size.png", width=8, height=6)
+ggsave(plot2, filename="figures/size/final_length.png", width=8, height=6)
+
+plot2<-data%>%
+  filter(date=="20260814")%>%
+  
+  ggplot(aes(x=family, y=(width.mm), color=treatment))+
+  geom_boxplot()+
+  geom_point(position=position_jitterdodge(0.1))+
+  scale_color_manual(values=c("cyan3", "coral"))+
+  ylab("Width (mm)")+
+  xlab("Family")+
+  theme_classic()+
+  theme(axis.text.x=element_text(angle=45, hjust=1)); plot2
+
+ggsave(plot2, filename="figures/size/final_width.png", width=8, height=6)
 ```
 
 # Analyze growth 
 
-Run a model on final size
+Run a model on final length
 
 ```{r}
 model<-data%>%
   filter(date=="20260814")%>%
   
-  lmer((volume.mm3)^(1/4) ~ family * treatment + (1|tag) + (1|cage), data=.)
+  lmer((length.mm) ~ family * treatment + (1|tag) + (1|cage), data=.)
 
 anova(model)
 
@@ -221,97 +274,144 @@ qqPlot(residuals(model))
 Family is significant, treatment effects are not significant.  
 
 Type III Analysis of Variance Table with Satterthwaite's method
-                  Sum Sq Mean Sq NumDF   DenDF F value    Pr(>F)    
-family           1186.13 131.792     9 12.0788 45.8437 5.809e-08 ***
-treatment           0.55   0.550     1  1.9671  0.1913    0.7052    
-family:treatment   15.61   1.734     9 12.0788  0.6033    0.7729   
+                 Sum Sq Mean Sq NumDF  DenDF F value    Pr(>F)    
+family            40463  4495.9     9 15.189 29.3919 5.248e-08 ***
+treatment           146   146.5     1  1.974  0.9577    0.4321    
+family:treatment   1553   172.6     9 15.189  1.1283    0.4009   
 
-Analyze growth to include date.
-
-Run a model. 
+Run a model on final width
 
 ```{r}
 model<-data%>%
+  filter(date=="20260814")%>%
   
-  lmer((volume.mm3)^(1/4) ~ as.factor(days) * family * treatment + (1|tag) + (1|cage), data=.)
+  lmer((width.mm) ~ family * treatment + (1|tag) + (1|cage), data=.)
 
-summary(model)
-anova(model, type=2)
-
-emm <- emmeans(model, ~ as.factor(days) * family * treatment)
-pairs(emm, by = c("days", "family"), adjust = "tukey")
+anova(model)
 
 qqPlot(residuals(model))
 ```
 
-There are some interactive effects present between date x family x treatment. But model is rank deficient. Will need to use date as a random effect. 
+Type III Analysis of Variance Table with Satterthwaite's method
+                 Sum Sq Mean Sq NumDF   DenDF F value    Pr(>F)    
+family            35012  3890.2     9 10.8545 52.7776 1.075e-07 ***
+treatment             5     5.4     1  1.9689  0.0738    0.8117    
+family:treatment    418    46.5     9 10.8545  0.6308    0.7507 
 
-Type II Analysis of Variance Table with Satterthwaite's method
-                                  Sum Sq Mean Sq NumDF   DenDF   F value    Pr(>F)    
-as.factor(days)                  25246.4  8415.5     3 3045.25 3766.1173 < 2.2e-16 ***
-family                             560.2    62.2     9   15.68   27.8550 5.206e-08 ***
-treatment                            0.4     0.4     1    2.21    0.1672    0.7189    
-as.factor(days):family            1089.1    41.9    26 3044.29   18.7465 < 2.2e-16 ***
-as.factor(days):treatment            6.3     2.1     3 3046.30    0.9408    0.4200    
-family:treatment                    13.2     1.5     9   15.70    0.6586    0.7333    
-as.factor(days):family:treatment   153.9     5.9    26 3045.06    2.6488 1.142e-05 ***
+Analyze growth to include date.
 
-Run a model with date as a random effect. 
+Run a model on length. 
+
+```{r}
+model<-data%>%
+  
+  lmer((length.mm) ~ as.factor(days) * family * treatment + (1|tag) + (1|cage), data=.)
+
+summary(model)
+anova(model, type=2)
+
+qqPlot(residuals(model))
+```
+Model is rank deficient. Will need to use date as a random effect for all measurements. 
+
+Run a model with date as a random effect for length. 
 
 ```{r}
 model2<-data%>%
   
-  lmer((volume.mm3)^(1/4) ~ family * treatment + (1|tag) + (1|cage) + (1|date), data=.)
+  lmer((length.mm) ~ family * treatment + (1|tag) + (1|cage) + (1|days), data=.)
 
 summary(model2)
 anova(model2, type=2)
 
+plot(model2)
+
 qqPlot(residuals(model2))
+
+#transform
+model2<-data%>%
+  
+  lmer((length.mm)^(1/2) ~ family * treatment + (1|tag) + (1|cage) + (1|days), data=.)
+
+summary(model2)
+anova(model2, type=2)
+
+plot(model2)
+
+qqPlot(residuals(model2))
+
+emm<-emmeans(model2, ~family)
+cld(emm, Letters=letters, adjust="Tukey")
+
+
 ```
 
 Family only, no treatment effects. 
 
 Type II Analysis of Variance Table with Satterthwaite's method
-                 Sum Sq Mean Sq NumDF   DenDF F value    Pr(>F)    
-family           775.90  86.211     9 14.0930 33.1617 5.888e-08 ***
-treatment          0.20   0.202     1  2.1706  0.0776    0.8049    
-family:treatment  18.57   2.063     9 13.8639  0.7935    0.6281     
+                  Sum Sq Mean Sq NumDF   DenDF F value   Pr(>F)    
+family           158.341 17.5934     9 15.9488 27.6504 4.44e-08 ***
+treatment          0.078  0.0779     1  2.1874  0.1225   0.7572    
+family:treatment   6.092  0.6768     9 15.6378  1.0638   0.4379   
 
-Run not including the initial size. 
+ family   emmean    SE  df asymp.LCL asymp.UCL .group
+ YC24-087   6.30 0.779 Inf      4.12      8.48  a    
+ YC24-163   6.35 0.780 Inf      4.17      8.54  a    
+ YC24-105   6.44 0.780 Inf      4.25      8.62  ab   
+ YC24-164   6.70 0.781 Inf      4.52      8.89   bc  
+ YC24-153   6.79 0.779 Inf      4.60      8.97    c  
+ YC24-099   6.98 0.783 Inf      4.79      9.17    cd 
+ YC24-116   7.10 0.780 Inf      4.92      9.29     de
+ YC24-148   7.16 0.781 Inf      4.98      9.35     de
+ YC24-158   7.23 0.780 Inf      5.04      9.41     de
+ YC24-137   7.38 0.780 Inf      5.19      9.56      e
+
+Run a model with date as a random effect for width 
 
 ```{r}
 model2<-data%>%
-  filter(!date=="20250531")%>%
   
-  lmer((volume.mm3)^(1/4) ~ family * treatment + (1|tag) + (1|cage) + (1|date), data=.)
+  lmer((width.mm) ~ family * treatment + (1|tag) + (1|cage) + (1|days), data=.)
 
 summary(model2)
 anova(model2, type=2)
 
-emm<-emmmultcompemm<-emmeans(model2, ~family)
-cld(emm)
+plot(model2)
 
 qqPlot(residuals(model2))
+
+#transform
+model2<-data%>%
+  
+  lmer((width.mm)^(1/2) ~ family * treatment + (1|tag) + (1|cage) + (1|days), data=.)
+
+summary(model2)
+anova(model2, type=2)
+
+plot(model2)
+
+qqPlot(residuals(model2))
+
+emm<-emmeans(model2, ~family)
+cld(emm, Letters=letters, adjust="Tukey")
 ```
 
 Family only, no treatment effects. 
 
 Type II Analysis of Variance Table with Satterthwaite's method
-                 Sum Sq Mean Sq NumDF   DenDF F value    Pr(>F)    
-family           775.90  86.211     9 14.0930 33.1617 5.888e-08 ***
-treatment          0.20   0.202     1  2.1706  0.0776    0.8049    
-family:treatment  18.57   2.063     9 13.8639  0.7935    0.6281       
+                  Sum Sq Mean Sq NumDF   DenDF F value    Pr(>F)    
+family           120.529 13.3922     9 13.6575 31.7862 1.141e-07 ***
+treatment          0.027  0.0269     1  2.1861  0.0637    0.8224    
+family:treatment   2.658  0.2954     9 13.4306  0.7011    0.6990  
 
-Post hoc results are   
-
- family   emmean   SE  df asymp.LCL asymp.UCL .group 
- YC24-087   8.73 1.64 Inf      5.51      11.9  1     
- YC24-163   8.89 1.64 Inf      5.67      12.1  12    
- YC24-105   9.46 1.64 Inf      6.23      12.7   23   
- YC24-164   9.75 1.64 Inf      6.53      13.0    34  
- YC24-153  10.52 1.64 Inf      7.30      13.7      5 
- YC24-099  10.53 1.65 Inf      7.30      13.8     45 
- YC24-116  10.57 1.64 Inf      7.35      13.8      5 
- YC24-148  10.87 1.64 Inf      7.64      14.1      56
- YC24-137  11.06 1.64 Inf      7.83      14.3      56
- YC24-158  11.37 1.64 Inf      8.15      14.6       6
+ family   emmean    SE  df asymp.LCL asymp.UCL .group 
+ YC24-087   5.05 0.654 Inf      3.22      6.88  a     
+ YC24-163   5.12 0.654 Inf      3.29      6.95  ab    
+ YC24-105   5.39 0.654 Inf      3.56      7.22   bc   
+ YC24-164   5.49 0.655 Inf      3.66      7.32    cd  
+ YC24-116   5.75 0.654 Inf      3.92      7.58     de 
+ YC24-099   5.78 0.656 Inf      3.95      7.62     def
+ YC24-153   5.83 0.654 Inf      4.00      7.66      ef
+ YC24-148   5.90 0.655 Inf      4.06      7.73      ef
+ YC24-137   5.93 0.654 Inf      4.10      7.77      ef
+ YC24-158   6.11 0.654 Inf      4.28      7.94       f

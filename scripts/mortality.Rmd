@@ -56,7 +56,17 @@ data<-data%>%
 ## Calculate mortality 
 
 ```{r}
-data$survival<-(data$live/data$starting_oysters)*100
+data$mortality<-(data$dead/data$starting_oysters)*100
+
+data <- data %>%
+  arrange(tag, date) %>%
+  group_by(tag, family) %>%
+  mutate(
+    cumulative_dead = cumsum(dead),
+    cumulative_mortality = (cumulative_dead / starting_oysters) * 100
+  ) %>%
+  ungroup()
+  
 ```
 
 ## Plot mortality by treatment and family 
@@ -64,13 +74,14 @@ data$survival<-(data$live/data$starting_oysters)*100
 ```{r}
 plot<-data%>%
   
-  ggplot(aes(x=family, y=survival, color=treatment))+
-  facet_wrap(~date)+
-  geom_point(position=position_dodge(0.75))+
+  ggplot(aes(x=date, y=cumulative_mortality, color=treatment))+
+  facet_wrap(~family)+
+  geom_point(position=position_jitterdodge(0.1))+
   scale_color_manual(values=c("blue", "red"))+
   ylab("Survival (%)")+
   xlab("Family")+
-  theme_classic(); plot
+  theme_classic()+
+  theme(axis.text.x=element_text(angle=45, hjust=1)); plot
 
 ggsave(plot, filename="figures/mortality/family_mortality.png", width=8, height=8)
 ```
@@ -78,7 +89,7 @@ ggsave(plot, filename="figures/mortality/family_mortality.png", width=8, height=
 ```{r}
 plot<-data%>%
   
-  ggplot(aes(x=date, y=survival, color=treatment))+
+  ggplot(aes(x=date, y=cumulative_mortality, color=treatment))+
   geom_boxplot()+
   geom_point(position=position_dodge(0.75))+
   scale_color_manual(values=c("blue", "red"))+
@@ -86,23 +97,44 @@ plot<-data%>%
   xlab("Date")+
   theme_classic(); plot
 
-ggsave(plot, filename="figures/mortality/treatment_mortality.png", width=4, height=4)
+ggsave(plot, filename="figures/mortality/treatment_mortality.png", width=6, height=4)
 ```
 
 ## Run model 
 
+Prepare biniomial model. 
+
 ```{r}
-model2<-data%>%
-  
-  lmer(survival~treatment+family+as.factor(date)+treatment:as.factor(date)+family:as.factor(date)+ (1|cage) + (1|tank), data=.)
+data <- data %>%
+  mutate(
+    survived = starting_oysters - cumulative_dead, 
+    survival = (survived / starting_oysters)*100, 
+    mortality = (cumulative_dead / starting_oysters)*100
+  )
+```
 
-anova(model2, type="II")
+```{r}
+model2 <- glmer(
+  cbind(cumulative_dead, survived) ~
+    treatment * family +
+    (1|tank) + (1|cage),
+  family = binomial(link = "logit"),
+  data = data %>% filter(date=="20260814")
+)
 
-qqPlot(residuals(model2))
+car::Anova(model2, type = 2)
 
-emm<-emmeans(model2, ~family | date)
-pairs(emm)
-cld(emm)
+emm_family <- emmeans(
+  model2,
+  ~ family | treatment,
+  type = "response"
+)
+
+cld(
+  emm_family,
+  Letters = letters,
+  adjust = "tukey"
+)
 ```
 
 Plot only by family.  
@@ -110,11 +142,12 @@ Plot only by family.
 ```{r}
 plot<-data%>%
   
-  ggplot(aes(x=family, y=survival, color=family))+
-  facet_wrap(~date)+
+  filter(date=="20260814")%>%
+  
+  ggplot(aes(x=family, y=mortality, color=family))+
   geom_boxplot()+
-  geom_point(position=position_dodge(0.75))+
-  ylab("Survival (%)")+
+  geom_point(position=position_jitterdodge(0.1))+
+  ylab("Mortality (%)")+
   xlab("Family")+
   theme_classic(); plot
 
