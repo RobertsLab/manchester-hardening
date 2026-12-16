@@ -37,7 +37,7 @@ library(car)
 library(emmeans)
 ```
 
-# Mortality assessments
+# Analysis 
 
 ## Read in files 
 
@@ -52,6 +52,17 @@ data<-data%>%
   mutate(live=as.numeric(live))%>%
   mutate(date=as.factor(date))
 ```
+
+Add days column
+```{r}
+data<-data%>%
+  mutate(days=if_else(date=="20250531", "0", 
+                      if_else(date=="20250923", "116", 
+                              if_else(date=="20260528", "363", 
+                                      if_else(date=="20260814", "441", NA)))))
+```
+
+# Mortality 
 
 ## Calculate mortality 
 
@@ -71,16 +82,33 @@ data <- data %>%
 
 ## Plot mortality by treatment and family 
 
+Set palette
+```{r}
+family_colors <- c(
+  "#2166AC",   # steel blue
+  "#4DAC26",   # green
+  "#762A83",   # purple
+  "#E6AB02",   # gold
+  "#1A9641",   # dark green
+  "#D01C8B",   # magenta
+  "#A6611A",   # brown
+  "#74ADD1",   # sky blue
+  "#F1B6DA",   # light pink
+  "#404040"   # dark grey
+)
+```
+
 ```{r}
 plot<-data%>%
   
-  ggplot(aes(x=date, y=cumulative_mortality, color=treatment))+
+  ggplot(aes(x=days, y=cumulative_mortality, color=treatment))+
   facet_wrap(~family)+
   geom_point(position=position_jitterdodge(0.1))+
-  scale_color_manual(values=c("blue", "red"))+
-  ylab("Survival (%)")+
-  xlab("Family")+
+  scale_color_manual(values=c("cyan3", "coral"))+
+  ylab("Mortality (%)")+
+  xlab("Days")+
   theme_classic()+
+  ylim(0,100)+
   theme(axis.text.x=element_text(angle=45, hjust=1)); plot
 
 ggsave(plot, filename="figures/mortality/family_mortality.png", width=8, height=8)
@@ -89,55 +117,189 @@ ggsave(plot, filename="figures/mortality/family_mortality.png", width=8, height=
 ```{r}
 plot<-data%>%
   
-  ggplot(aes(x=date, y=cumulative_mortality, color=treatment))+
+  ggplot(aes(x=days, y=cumulative_mortality, color=treatment))+
+  geom_boxplot()+
+  geom_point(position=position_dodge(0.75))+
+  scale_color_manual(values=c("cyan3", "coral"), name="Treatment", labels=c("Control", "Primed"))+
+  ylab("Mortality (%)")+
+  xlab("Days")+
+  ylim(0, 50)+
+  theme_classic(base_size=14)+
+  theme(legend.position="bottom"); plot
+
+ggsave(plot, filename="figures/mortality/treatment_mortality.png", width=6, height=5)
+
+plot1<-data%>%
+  filter(days=="441")%>%
+  
+  ggplot(aes(x=treatment, y=cumulative_mortality, color=treatment))+
+  geom_boxplot()+
+  geom_point(position=position_dodge(0.75))+
+  scale_color_manual(values=c("cyan3", "coral"), name="Treatment", labels=c("Control", "Primed"))+
+  ylab("Total Mortality (%)")+
+  xlab("Treatment")+
+  ggtitle("A")+
+  ylim(0, 50)+
+  theme_classic(base_size=14)+
+  theme(legend.position="none"); plot1
+
+ggsave(plot1, filename="figures/mortality/treatment_final_mortality.png", width=3, height=5)
+```
+
+```{r}
+plot2<-data%>%
+  filter(days=="441")%>%
+  
+  ggplot(aes(x=family, y=cumulative_mortality, color=family))+
+  geom_boxplot(fill=NA)+
+  geom_point(position=position_dodge(0.75))+
+  scale_color_manual(values=family_colors, name="Family")+
+  ylab("Total Mortality (%)")+
+  ggtitle("B")+
+  ylim(0, 50)+
+  theme_classic(base_size=14)+
+  theme(legend.position="bottom", 
+        axis.text.x = element_text(angle=45, hjust=1), 
+        axis.title.x = element_blank()); plot2
+
+ggsave(plot2, filename="figures/mortality/total_family_mortality.png", width=7, height=6)
+```
+
+
+
+# Survival 
+
+## Calculate survival 
+
+```{r}
+data$survival<-(data$live/data$starting_oysters)*100
+```
+
+## Plot survival by treatment and family 
+
+```{r}
+plot<-data%>%
+  
+  ggplot(aes(x=date, y=survival, color=treatment))+
+  facet_wrap(~family)+
+  geom_point(position=position_jitterdodge(0.1))+
+  scale_color_manual(values=c("blue", "red"))+
+  ylab("Survival (%)")+
+  xlab("Family")+
+    ylim(0, 140)+
+  theme_classic()+
+  theme(axis.text.x=element_text(angle=45, hjust=1)); plot
+
+ggsave(plot, filename="figures/mortality/family_survival.png", width=8, height=8)
+```
+
+```{r}
+plot<-data%>%
+  
+  ggplot(aes(x=date, y=survival, color=treatment))+
   geom_boxplot()+
   geom_point(position=position_dodge(0.75))+
   scale_color_manual(values=c("blue", "red"))+
-  ylab("Mortality (%)")+
+  ylab("Survival (%)")+
   xlab("Date")+
+  ylim(0, 140)+
   theme_classic(); plot
 
-ggsave(plot, filename="figures/mortality/treatment_mortality.png", width=6, height=4)
+ggsave(plot, filename="figures/mortality/treatment_survival.png", width=6, height=4)
 ```
 
-## Run model 
+# Run model on survival 
 
-Prepare biniomial model. 
-
-```{r}
-data <- data %>%
-  mutate(
-    survived = starting_oysters - cumulative_dead, 
-    survival = (survived / starting_oysters)*100, 
-    mortality = (cumulative_dead / starting_oysters)*100
-  )
-```
+Prepare binomial model. 
 
 ```{r}
 model2 <- glmer(
-  cbind(cumulative_dead, survived) ~
-    treatment * family +
-    (1|tank) + (1|cage),
+  cbind(live, cumulative_dead) ~
+    treatment * family +    
+    date +                   
+    #(1 | family) +             
+    (1 | tag),               # repeated measures on each bag
   family = binomial(link = "logit"),
-  data = data %>% filter(date=="20260814")
+  data = data
 )
+
+isSingular(model2)
+VarCorr(model2)
 
 car::Anova(model2, type = 2)
 
-emm_family <- emmeans(
+emm <- emmeans(
   model2,
-  ~ family | treatment,
-  type = "response"
+  ~ treatment
+)
+
+pairs(emm)
+
+#analyze with treatment as random 
+
+model3 <- glmer(
+  cbind(live, cumulative_dead) ~
+    family +    
+    date +                   
+    (1 | treatment) +             
+    (1 | tag),               # repeated measures on each bag
+  family = binomial(link = "logit"),
+  data = data
+)
+
+isSingular(model3)
+VarCorr(model3)
+
+car::Anova(model3, type = 2)
+
+emm <- emmeans(
+  model3,
+  ~ family
 )
 
 cld(
-  emm_family,
+  emm,
   Letters = letters,
   adjust = "tukey"
 )
 ```
 
-Plot only by family.  
+Try quasibinomial. 
+```{r}
+model_quasi <- glm(
+  cbind(live, cumulative_dead) ~ treatment * date,
+  family = quasibinomial(link = "logit"),
+  data = data
+)
+
+car::Anova(model_quasi, type = 2)
+
+model_quasi <- glm(
+  cbind(live, cumulative_dead) ~ family * date,
+  family = quasibinomial(link = "logit"),
+  data = data
+)
+
+car::Anova(model_quasi, type = 2)
+```
+
+Try non parametric rank sum test on final total survival. 
+```{r}
+wilcox.test(survival ~ treatment, data = data%>%filter(date=="20260814"))
+
+kruskal.test(survival ~ family, data = data%>%filter(date=="20260814"))
+kruskal.test(survival ~ treatment, data = data%>%filter(date=="20260814"))
+```
+
+Try non parametric rank sum test on final total mortality 
+```{r}
+wilcox.test(cumulative_dead ~ treatment, data = data%>%filter(date=="20260814"))
+
+kruskal.test(cumulative_dead ~ family, data = data%>%filter(date=="20260814"))
+kruskal.test(cumulative_dead ~ treatment, data = data%>%filter(date=="20260814"))
+```
+
+# Plot only by family.  
 
 ```{r}
 plot<-data%>%
@@ -147,9 +309,90 @@ plot<-data%>%
   ggplot(aes(x=family, y=mortality, color=family))+
   geom_boxplot()+
   geom_point(position=position_jitterdodge(0.1))+
+  scale_color_manual(values=family_colors)+
   ylab("Mortality (%)")+
   xlab("Family")+
-  theme_classic(); plot
+  ylim(0, 50)+
+  theme_classic()+
+  theme(axis.text.x=element_text(angle=45, hjust=1)); plot
 
 ggsave(plot, filename="figures/mortality/family_only_mortality.png", width=8, height=8)
+
+plot<-data%>%
+  
+  filter(date=="20260814")%>%
+  
+  ggplot(aes(x=family, y=survival, color=family))+
+  geom_boxplot()+
+  geom_point(position=position_jitterdodge(0.1))+
+  scale_color_manual(values=family_colors)+
+  ylab("Survival (%)")+
+  xlab("Family")+
+  geom_hline(yintercept=100, linetype="dashed")+
+  ylim(0, 150)+
+  theme_classic()+
+  theme(axis.text.x=element_text(angle=45, hjust=1)); plot
+
+ggsave(plot, filename="figures/mortality/family_only_survival.png", width=8, height=8)
 ```
+
+# Descriptive data at final time point
+
+```{r}
+library(knitr)
+
+survival_table <- data %>%
+  group_by(family, treatment) %>%
+  filter(date=="20260814")%>%        # keep only final assessment 
+  summarize(
+    n_bags        = n(),
+    mean_survival = mean(survival, na.rm = TRUE),
+    se_survival   = sd(survival, na.rm = TRUE) / sqrt(n()),
+    mean_dead     = mean(cumulative_dead, na.rm = TRUE),
+    se_dead       = sd(cumulative_dead, na.rm = TRUE) / sqrt(n()),
+    .groups = "drop"
+  ) %>%
+  mutate(across(where(is.double), ~ round(.x, 3))) %>%
+  arrange(family, treatment)
+
+kable(survival_table,
+      col.names = c("Family", "Treatment", "N bags",
+                    "Mean survival", "SE survival",
+                    "Mean cumulative dead", "SE cumulative dead"),
+      caption = "Survival summary at final assessment by family and treatment")
+
+write_csv(survival_table, file="output/survival/survival_summary.csv")
+
+survival_table <- data %>%
+  group_by(treatment) %>%
+  filter(date=="20260814")%>%        # keep only final assessment 
+  summarize(
+    n_bags        = n(),
+    mean_survival = mean(survival, na.rm = TRUE),
+    se_survival   = sd(survival, na.rm = TRUE) / sqrt(n()),
+    mean_dead     = mean(cumulative_dead, na.rm = TRUE),
+    se_dead       = sd(cumulative_dead, na.rm = TRUE) / sqrt(n()),
+    .groups = "drop"
+  ) %>%
+  mutate(across(where(is.double), ~ round(.x, 3))) %>%
+  arrange(treatment); survival_table
+
+write_csv(survival_table, file="output/survival/survival_summary_treatment.csv")
+
+survival_table <- data %>%
+  group_by(family) %>%
+  filter(date=="20260814")%>%        # keep only final assessment 
+  summarize(
+    n_bags        = n(),
+    mean_survival = mean(survival, na.rm = TRUE),
+    se_survival   = sd(survival, na.rm = TRUE) / sqrt(n()),
+    mean_dead     = mean(cumulative_dead, na.rm = TRUE),
+    se_dead       = sd(cumulative_dead, na.rm = TRUE) / sqrt(n()),
+    .groups = "drop"
+  ) %>%
+  mutate(across(where(is.double), ~ round(.x, 3))) %>%
+  arrange(family); survival_table
+
+write_csv(survival_table, file="output/survival/survival_summary_family.csv")
+```
+

@@ -58,6 +58,22 @@ head(data)
 
 "treatment" here refers to the original hardening treatment. All oysters were run in the survival assay at 34-36°C.  
 
+Set palette
+```{r}
+family_colors <- c(
+  "#2166AC",   # steel blue
+  "#4DAC26",   # green
+  "#762A83",   # purple
+  "#E6AB02",   # gold
+  "#1A9641",   # dark green
+  "#D01C8B",   # magenta
+  "#A6611A",   # brown
+  "#74ADD1",   # sky blue
+  "#F1B6DA",   # light pink
+  "#404040"   # dark grey
+)
+```
+
 # Plot temperatures 
 
 Plot temperatures for each round 
@@ -82,17 +98,28 @@ Plot faceted by round.
 ```{r}
 plot<-temps%>%
   
-  ggplot(aes(x=time, y=temp.C, color=round))+
+  ggplot(aes(x=time, y=temp.C))+
   facet_grid(~round)+
   geom_point()+
   stat_summary(fun = mean, geom = "line", linewidth = 1)+
   my_theme+
-  theme(legend.position="right");plot
+  ylab("Temperature (°C)")+
+  xlab("Hours")+
+  theme(legend.position="none");plot
 
 ggsave(filename="figures/final-lab-survival/temperature_rounds.png", width=10, height=5)
 ```
 
-Round 2 had a temperature control issue - we will likely need to exclude this round. Round 1 was in a waterbath so temperatures started warm. Rounds 3-5 were in an incubator and therefore had a warm up time once the trial started.  
+Round 2 had a temperature control issue. Round 1 was in a waterbath so temperatures started warm. Rounds 3-5 were in an incubator and therefore had a warm up time once the trial started. 
+
+Calculate average temperature after target reached (>4-5 hours). 
+
+```{r}
+temps%>%
+  filter(time>5)%>%
+  
+  summarise(mean=mean(temp.C), se=sd(temp.C/sqrt(5)))
+```
 
 # Generate survival curves
 
@@ -425,19 +452,60 @@ Run a binomial logistic model to account for variation between rounds. Include r
 1 = mortality 
 
 ```{r}
-surv_model<-glmer(status ~ time * family * treatment + (1|round) + (1|length.mm), family = binomial(link = "logit"), data=data)
+data <- data %>%
+  mutate(
+    time_scaled   = scale(time),        # mean 0, SD 1
+    length_scaled = scale(length.mm)    # mean 0, SD 1
+  )
+
+surv_model <- glmer(status ~ time_scaled * family * treatment + length_scaled +
+                      (1|round),
+                    family = binomial(link = "logit"),
+                    data = data,
+                    control = glmerControl(optimizer = "bobyqa",
+                                          optCtrl = list(maxfun = 2e5)))
 
 summary(surv_model)
-Anova(surv_model)
+Anova(surv_model, type=2)
 
-emm<-emmeans(surv_model, ~treatment|family)
-pairs(emm)
+# Estimated marginal means for treatment | family, averaged over time
+emm <- emmeans(surv_model, ~ treatment | family, 
+               type = "response")  # back-transforms to probability scale
 
-emm<-emmeans(surv_model, ~family)
-multcomp::cld(emm)
+# Pairwise contrasts: Control vs Primed within each family
+contrasts <- pairs(emm, reverse = TRUE)  # reverse = TRUE gives Primed - Control
+summary(contrasts, infer = TRUE)
+
+# Clean table
+as.data.frame(contrasts) %>%
+  mutate(across(where(is.numeric), ~ round(.x, 3))) %>%
+  arrange(family)
+```
+Analysis of Deviance Table (Type II Wald chisquare tests)
+
+Response: status
+                                Chisq Df Pr(>Chisq)    
+time_scaled                  981.1022  1  < 2.2e-16 ***
+family                       125.1582  9  < 2.2e-16 ***
+treatment                      0.3328  1  0.5639949    
+length_scaled                 21.9741  1  2.764e-06 ***
+time_scaled:family            31.0866  9  0.0002861 ***
+time_scaled:treatment          2.2036  1  0.1376906    
+family:treatment              37.3340  9  2.294e-05 ***
+time_scaled:family:treatment  36.5887  9  3.116e-05 ***
+
+```{r}
+#check for overdispersion
+library(DHARMa)
+
+sim <- simulateResiduals(surv_model)
+testDispersion(sim)
+
+# test zero inflation
+testZeroInflation(sim)
 ```
 
-Evaluate random effects of round and length (mm). 
+Evaluate random effects of round. 
 ```{r}
 # Plot the random effects
 ranef(surv_model)
@@ -448,9 +516,40 @@ plot_model(surv_model, type = "re")
 
 library(performance)
 r2(surv_model)
+
+VarCorr(surv_model)
 ```
 
-No clear trend of length affecting mortality. Rounds 2 and 4 had lower mortality. 
+Check family size distribution - overlaps 
+```{r}
+# How much size overlap is there between families?
+ggplot(data, aes(x = family, y = length.mm, color = family)) +
+  geom_boxplot(fill = NA) +
+  geom_jitter(alpha = 0.3, width = 0.2) +
+  theme_classic(base_size = 13) +
+  theme(axis.text.x = element_text(angle = 45, hjust = 1))
+
+# Correlation between family mean size and family mortality rate
+data %>%
+  group_by(family) %>%
+  summarize(mean_length = mean(length.mm, na.rm=TRUE),
+            mortality_rate = mean(status, na.rm=TRUE))%>%
+  arrange(mean_length)
+```
+
+View length effects 
+```{r}
+# Extract coefficient and CI for length effect
+length_coef <- fixef(surv_model)["length_scaled"]
+length_ci   <- confint(surv_model, parm = "length_scaled", method = "Wald")
+
+# Convert to odds ratio
+odds_ratio <- exp(length_coef)
+odds_ratio_ci <- exp(length_ci)
+
+cat("Odds ratio for length:", round(odds_ratio, 3), "\n")
+cat("95% CI:", round(odds_ratio_ci[1], 3), "-", round(odds_ratio_ci[2], 3), "\n")
+```
 
 Generate predictive mortality plot. 
 
@@ -459,32 +558,47 @@ Generate predictive mortality plot.
 data$predicted_mortality <- predict(surv_model, type = "response")
 
 # Plot
-plot2<-ggplot(data, aes(x = time, y = predicted_mortality, color = treatment, fill = treatment, group=treatment)) +
-  facet_wrap(~family)+
+# Define which families get a star and where to place it
+star_families <- data.frame(
+  family = c("YC24-116", "YC24-137", "YC24-153", "YC24-163"),  # replace with your four
+  label  = "★",
+  x      = 5,    # adjust x position (hours)
+  y      = 0.95  # adjust y position (probability)
+)
+
+plot2 <- ggplot(data, aes(x = time, y = predicted_mortality, 
+                          color = treatment, fill = treatment, group = treatment)) +
+  facet_wrap(~ family, nrow = 2) +
   geom_point(aes(y = status), alpha = 0.6, position = position_jitter(height = 0.03)) +
   geom_smooth(method = "glm", method.args = list(family = "binomial"), se = FALSE) +
-  scale_color_manual(values=c("cyan3", "coral"))+
-  labs(
-    title = "",
-    y = "Probability of Mortality",
-  ) +
+  geom_text(data = star_families, aes(x = x, y = y, label = label),
+            inherit.aes = FALSE, color = "black", size = 5) +
+  geom_hline(yintercept = 0.5, linetype="dashed")+
+  scale_color_manual(values = c("cyan3", "coral"), name = "Treatment",
+                     labels = c("Control", "Primed")) +
+  scale_fill_manual(values  = c("cyan3", "coral"), name = "Treatment",
+                    labels  = c("Control", "Primed")) +
+  labs(title = "B", y = "Probability of Mortality", x = "Hours") +
   theme_classic();plot2
 
-ggsave(plot2, filename="figures/final-lab-survival/survival_families.png", width=8, height=6)
+ggsave(plot2, filename="figures/final-lab-survival/survival_families.png", width=9, height=4)
 ```
 
 ```{r}
 # Plot
 plot2<-ggplot(data, aes(x = time, y = predicted_mortality, color = family, fill = family, group=family)) +
-  geom_point(aes(y = status), alpha = 0.6, position = position_jitter(height = 0.03)) +
+  geom_point(aes(y = status), alpha = 0.2, position = position_jitter(height = 0.03)) +
   geom_smooth(method = "glm", method.args = list(family = "binomial"), se = FALSE) +
+    scale_color_manual(values=family_colors, name = "Family")+
+  scale_fill_manual(values=family_colors, name = "Family")+
   labs(
-    title = "",
+    title = "A",
     y = "Probability of Mortality",
+    x = "Hours"
   ) +
   theme_classic();plot2
 
-ggsave(plot2, filename="figures/final-lab-survival/survival_all.png", width=6, height=4)
+ggsave(plot2, filename="figures/final-lab-survival/survival_all.png", width=8, height=4)
 ```
 
 There is a spread of tolerance between families.
@@ -499,26 +613,32 @@ Calculate the time of 50% mortality (LT50) for each family × treatment combinat
 get_lt50 <- function(model, family_val, treatment_val, time_range = c(0, 300)) {
   pred_fn <- function(t) {
     newdata <- data.frame(
-      time      = t,
-      family    = family_val,
-      treatment = treatment_val
+      time_scaled   = (t - time_mean) / time_sd,   # back-transform inside fn
+      length_scaled = 0,                             # hold at mean length
+      family        = family_val,
+      treatment     = treatment_val,
+      round         = NA
     )
     predict(model, newdata = newdata, type = "response", re.form = NA) - 0.5
   }
 
-  # Verify the predicted curve actually crosses 0.5 within the search range
   lo <- tryCatch(pred_fn(time_range[1]), error = function(e) NA_real_)
   hi <- tryCatch(pred_fn(time_range[2]), error = function(e) NA_real_)
   if (anyNA(c(lo, hi)) || sign(lo) == sign(hi)) return(NA_real_)
 
   tryCatch(
-    uniroot(pred_fn, interval = time_range)$root,
+    uniroot(pred_fn, interval = time_range)$root,  # returns original hours
     error = function(e) NA_real_
   )
 }
 ```
 
 ```{r}
+time_mean   <- attr(data$time_scaled, "scaled:center")
+time_sd     <- attr(data$time_scaled, "scaled:scale")
+length_mean <- attr(data$length_scaled, "scaled:center")
+length_sd   <- attr(data$length_scaled, "scaled:scale")
+
 # Compute LT50 for every family × treatment combination
 lt50_results <- data %>%
   distinct(family, treatment) %>%
@@ -528,26 +648,23 @@ lt50_results <- data %>%
   ) %>%
   ungroup()
 
-# Identify the non-control treatment label automatically
 treated_label <- setdiff(unique(data$treatment), "Control")
 
-# Pivot wide so control and treated LT50 sit side by side per family
 lt50_table <- lt50_results %>%
   pivot_wider(names_from = treatment, values_from = LT50_hrs) %>%
   rename(
-    LT50_control  = Control,
-    LT50_treated  = all_of(treated_label)
+    LT50_control = Control,
+    LT50_treated = all_of(treated_label)
   ) %>%
   mutate(
-    LT50_control  = round(LT50_control,  1),
-    LT50_treated  = round(LT50_treated,  1),
-    # Positive = treated takes longer to reach 50% mortality (more tolerant)
+    LT50_control   = round(LT50_control, 1),
+    LT50_treated   = round(LT50_treated, 1),
     Difference_hrs = round(LT50_treated - LT50_control, 1),
     Direction = case_when(
-      is.na(Difference_hrs)   ~ "—",
-      Difference_hrs > 0      ~ "Treated more tolerant (+)",
-      Difference_hrs < 0      ~ "Treated less tolerant (−)",
-      TRUE                    ~ "No difference"
+      is.na(Difference_hrs) ~ "—",
+      Difference_hrs > 0    ~ "Treated more tolerant (+)",
+      Difference_hrs < 0    ~ "Treated less tolerant (−)",
+      TRUE                  ~ "No difference"
     )
   ) %>%
   arrange(family)
@@ -558,139 +675,91 @@ knitr::kable(
   col.names = c("Family", "LT50 Control (hrs)", "LT50 Treated (hrs)",
                 "Difference (hrs)", "Direction")
 )
+
+# family means
+lt50_by_family <- lt50_results %>%
+  group_by(family) %>%
+  summarize(
+    mean_LT50 = round(mean(LT50_hrs, na.rm = TRUE), 1),
+    se_LT50   = round(sd(LT50_hrs, na.rm = TRUE) / sqrt(sum(!is.na(LT50_hrs))), 1),
+    .groups = "drop"
+  ) %>%
+  arrange(mean_LT50);lt50_by_family
 ```  
 
-Family 163: Treated died earlier (p=0.030) - LT50 is -2.7 hrs less in treated group
-Family 153: Treated died later (p=0.002) - LT50 is 3.5 hours more in treated group
-Family 137: Treated died later (p=0.001) - LT50 is 5.0 hours more in treated group
-Family 116: Treated died earlier (p=0.003) - LT50 is 5.4 hours less in treated group
 
-# Tolerance vs. treatment responsiveness
+# Rankings of performance 
 
-Plot family average LT50 with the difference between control and treated LT50 for that family 
-
-```{r lt50-table}
-# Function to find the marginal LT50 for a family, averaged over treatment groups.
-#
-# WHY: surv_model includes treatment as a fixed effect, so predict() always
-# requires treatment in newdata. To get a family-level LT50 that is not tied
-# to either treatment group, we predict for every treatment level at each time
-# point and average those probabilities before solving for p = 0.5.
-# This gives the marginal (treatment-averaged) LT50 for the family.
-#
-# re.form = NA excludes round-level random effects (population-level estimate).
-get_lt50_family <- function(model, family_val, treatments,
-                            time_range = c(0, 300)) {
-  pred_fn <- function(t) {
-    # Predict mortality probability for each treatment, then average
-    preds <- sapply(treatments, function(trt) {
-      newdata <- data.frame(time = t, family = family_val, treatment = trt)
-      predict(model, newdata = newdata, type = "response", re.form = NA)
-    })
-    mean(preds) - 0.5   # uniroot finds where this crosses zero
-  }
-
-  lo <- tryCatch(pred_fn(time_range[1]), error = function(e) NA_real_)
-  hi <- tryCatch(pred_fn(time_range[2]), error = function(e) NA_real_)
-  if (anyNA(c(lo, hi)) || sign(lo) == sign(hi)) return(NA_real_)
-
-  tryCatch(
-    uniroot(pred_fn, interval = time_range)$root,
-    error = function(e) NA_real_
+```{r}
+# Join total score with quantitative LT50 difference
+perf_prime <- lt50_table %>%
+  dplyr::select(family, Difference_hrs) %>%
+  left_join(
+    data.frame(
+      family = c("YC24-087","YC24-099","YC24-105","YC24-116","YC24-137",
+                 "YC24-148","YC24-153","YC24-158","YC24-163","YC24-164"),
+      total_rank = c(32, NA, 23, 19, 14, 22, 14, 10, 26, 17)
+    ),
+    by = "family"
   )
-}
+
+perf_plot<-ggplot(perf_prime, aes(x = total_rank, y = Difference_hrs, label = family)) +
+  geom_hline(yintercept = 0, linetype = "dashed", color = "gray50") +
+  geom_point(size = 4, color = "darkgray") +
+  ggrepel::geom_label_repel(size = 3.5) +
+  labs(
+    x = "Performance rank \n(lower rank = better performance)",
+    y = "∆ LT50 with priming (hrs)",
+    title = "B"
+  ) +
+  theme_classic(base_size = 13);perf_plot
+
+ggsave(perf_plot, filename="figures/final-lab-survival/rank_vs_deltaLT50.png", width=5, height=5)
 ```
 
 ```{r}
-# Marginal LT50 per family (averaged over both treatment groups)
-all_treatments <- unique(data$treatment)
-
-lt50_results_all <- data %>%
-  distinct(family) %>%
-  rowwise() %>%
+rank_long <- data.frame(
+  family    = c("YC24-087","YC24-099","YC24-105","YC24-116","YC24-137",
+                "YC24-148","YC24-153","YC24-158","YC24-163","YC24-164"),
+  "Growth_Rate"    = c(8, NA, 6, 3, 5, 4, 2, 1, 9, 7),
+  "Final_Size"  = c(9,  6, 8, 3, 4, 5, 2, 1,10, 7),
+  "Field_Mortality" = c(7,  5, 4, 3, 4, 4, 6, 2, 4, 1),
+  "Thermal_LT50"      = c(8,  7, 5,10, 1, 9, 4, 6, 3, 2), 
+  "Total" = c(32, NA, 23, 19, 14, 22, 14, 10, 26, 17)
+) %>%
+  pivot_longer(-family, names_to = "metric", values_to = "rank") %>%
   mutate(
-    LT50_hrs = get_lt50_family(surv_model, as.character(family),
-                               treatments = all_treatments)
-  ) %>%
-  ungroup()%>%
-  arrange(LT50_hrs)
-
-knitr::kable(
-  lt50_results_all,
-  caption = "LT50 (hours to 50% mortality) by family group",
-  col.names = c("Family", "LT50 (hrs)")
-)
-```
-
-Plot marginal family LT50 (x) against the within-family treatment difference (y).
-
-```{r tolerance-vs-responsiveness}
-# Join marginal family LT50 with the per-treatment difference from lt50_table
-tol_resp_data <- lt50_results_all %>%
-  rename(LT50_marginal = LT50_hrs) %>%
-  left_join(
-    lt50_table %>% select(family, Difference_hrs, Direction),
-    by = "family"
-  ) %>%
-  mutate(
-    effect = case_when(
-      Difference_hrs > 0 ~ "Treated more tolerant",
-      Difference_hrs < 0 ~ "Treated less tolerant",
-      TRUE               ~ "No difference"
-    )
-  ) %>%
-  arrange(LT50_marginal)
-
-tol_resp_plot <- ggplot(tol_resp_data,
-                        aes(x = LT50_marginal, y = Difference_hrs)) +
-
-  # Reference line: zero treatment effect
-  geom_hline(yintercept = 0, linetype = "dashed",
-             color = "gray50", linewidth = 0.8) +
-
-  # Linear trend across families (indicative with small n)
-  geom_smooth(method = "lm", se = TRUE,
-              color = "gray40", fill = "gray85", linewidth = 0.8) +
-
-  # One point per family
-  geom_point(aes(color = effect), size = 5) +
-
-  # Family labels offset above each point
-  geom_text(aes(label = family), vjust = -1.1,
-            size = 3.8, fontface = "bold") +
-
-  scale_color_manual(
-    values = c("Treated more tolerant" = "cyan3",
-               "Treated less tolerant" = "coral",
-               "No difference"         = "gray60"),
-    name = "Treatment effect"
-  ) +
-
-  labs(
-    x = "Marginal family LT50 (hrs)  ←  least tolerant · most tolerant  →",
-    y = "LT50 difference: treated − control (hrs)",
-    title = "Family baseline tolerance vs. hardening treatment responsiveness",
-    caption = "X-axis: treatment-averaged LT50 per family (marginal estimate from binomial model).\nY-axis: within-family difference in LT50 between treated and control groups.\nPoints above dashed line = hardening extended survival; below = hardening reduced survival."
-  ) +
-
-  theme_classic() +
-  theme(
-    axis.title      = element_text(size = 13),
-    axis.text       = element_text(size = 11),
-    legend.position = "bottom",
-    plot.caption    = element_text(size = 9, color = "gray40", hjust = 0)
+    family = reorder(family, rank, function(x) mean(x, na.rm = TRUE)),
+    metric = factor(metric, levels = c("Growth_Rate", "Final_Size", "Field_Mortality", "Thermal_LT50", "Total"))
   )
 
-tol_resp_plot
+library(ggnewscale)
 
-ggsave(tol_resp_plot,
-       filename = "figures/final-lab-survival/tolerance_vs_responsiveness.png",
-       width = 7, height = 5.5)
+rank_metrics <- rank_long %>% filter(metric != "Total")
+rank_total   <- rank_long %>% filter(metric == "Total")
+
+heatmap<-ggplot() +
+  geom_tile(data = rank_metrics, aes(x = metric, y = family, fill = rank),
+            color = "white") +
+  geom_text(data = rank_metrics,
+            aes(x = metric, y = family,
+                label = ifelse(is.na(rank), "NA", as.character(rank))), size = 4) +
+  scale_fill_gradient(low = "#5DADE2", high = "#F5CBA7",
+                      name = "Rank\n(1 = best)", na.value = "gray90") +
+  new_scale_fill() +
+  geom_tile(data = rank_total, aes(x = metric, y = family, fill = rank),
+            color = "white") +
+  geom_text(data = rank_total,
+            aes(x = metric, y = family, label = ifelse(is.na(rank), "NA", as.character(rank))),
+            size = 4, fontface = "bold") +
+  scale_fill_gradient(low = "gray95", high = "gray70",
+                      name = "Total\nscore", na.value = "gray90") +
+  geom_vline(xintercept = 4.5, color = "gray40", linewidth = 0.8) +
+  labs(x = NULL, y = NULL, title = "A") +
+  theme_classic(base_size = 13) +
+  theme(axis.text.x = element_text(angle = 30, hjust = 1));heatmap
+
+ggsave(heatmap, filename="figures/final-lab-survival/perf_heatmap.png", width=5, height=5)
 ```
-
-
-
-
-
 
 

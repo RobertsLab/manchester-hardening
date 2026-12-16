@@ -21,7 +21,6 @@ knitr::opts_chunk$set(echo = TRUE, warning=FALSE, message=FALSE)
 ```
 
 ```{r}
-library(tidyverse)
 library(stringr)
 library(readxl)
 library(purrr)
@@ -35,6 +34,7 @@ library(lmerTest)
 library(multcomp)
 library(emmeans)
 library(car)
+library(tidyverse)
 
 conflictRules("dplyr", mask.ok = list(select = TRUE))
 ```
@@ -66,30 +66,6 @@ data<-left_join(data, metadata)
 head(data)
 ```
 
-# Calculate oyster volume 
-
-Calculate volume using equations as an ellipsoid.
-
-```{r}
-calc_oyster_volume <- function(length_mm, width_mm, k = 0.21) {
-  k * length_mm * (width_mm^2)
-}
-
-data$volume.mm3 <- calc_oyster_volume(data$length.mm, data$width.mm)
-```
-
-View data. 
-```{r}
-hist(data$volume.mm3)
-
-data<-data%>%
-  filter(volume.mm3<125000)
-
-hist(data$volume.mm3)
-```
-
-# Analyze size over time
-
 ```{r}
 data<-data%>%
   mutate(tag=as.factor(tag))%>%
@@ -105,6 +81,43 @@ data<-data%>%
                                       if_else(date=="20260814", "441", NA)))))
 ```
 
+Remove oyster recruits that were external by removing any oyster smaller than the minimum length of the previous time point (removing new, small oysters).  
+
+```{r}
+#at each time point, remove any oyster smaller than the minimum length
+# observed in that bag at the PREVIOUS time point. 
+# anything smaller than the previous minimum must be a new recruit.
+
+# Calculate minimum length per bag (tag) at each time point
+min_per_tag_date <- data %>%
+  mutate(days_num = as.numeric(days)) %>%
+  group_by(tag, days_num) %>%
+  summarize(min_length = min(length.mm, na.rm = TRUE), .groups = "drop") %>%
+  arrange(tag, days_num) %>%
+  group_by(tag) %>%
+  mutate(min_length_prev = lag(min_length)) %>%   # previous time point's minimum
+  ungroup() %>%
+  dplyr::select(tag, days_num, min_length_prev)
+
+#Join threshold back to data and filter
+n_before <- nrow(data)
+
+data <- data %>%
+  mutate(days_num = as.numeric(days)) %>%
+  left_join(min_per_tag_date, by = c("tag", "days_num")) %>%
+  filter(
+    is.na(min_length_prev) |          # keep all oysters at first time point
+    length.mm >= min_length_prev       # keep only oysters >= previous minimum
+  ) %>%
+  dplyr::select(-days_num, -min_length_prev)
+
+n_after <- nrow(data)
+
+cat("Recruits removed:", n_before - n_after, 
+    "(", round((n_before - n_after) / n_before * 100, 1), "% of observations )\n")
+```
+
+# Plot length and width over time
 
 ```{r}
 plot1a<-data%>%
@@ -114,7 +127,7 @@ plot1a<-data%>%
   geom_point(position=position_dodge(0.75))+
   geom_smooth(aes(group=treatment))+
   scale_color_manual(values=c("cyan3", "coral"))+
-  ylab("Volume (mm3)")+
+  ylab("Length (mm)")+
   xlab("Date")+
   theme_classic()+
   theme(axis.text.x=element_text(angle=45, hjust=1)); plot1a
@@ -126,7 +139,7 @@ plot1a<-data%>%
   geom_point(position=position_dodge(0.75))+
   geom_smooth(aes(group=treatment))+
   scale_color_manual(values=c("cyan3", "coral"))+
-  ylab("Volume (mm3)")+
+  ylab("Width (mm)")+
   xlab("Date")+
   theme_classic()+
   theme(axis.text.x=element_text(angle=45, hjust=1)); plot1a
@@ -140,7 +153,7 @@ plot1a<-data%>%
   geom_point(position=position_dodge(0.75))+
   geom_smooth(aes(group=treatment))+
   scale_color_manual(values=c("cyan3", "coral"))+
-  ylab("Volume (mm3)")+
+  ylab("Length (mm)")+
   xlab("Days")+
   theme_classic()+
   theme(axis.text.x=element_text(angle=45, hjust=1)); plot1a
@@ -152,12 +165,11 @@ plot1a<-data%>%
   geom_point(position=position_dodge(0.75))+
   geom_smooth(aes(group=treatment))+
   scale_color_manual(values=c("cyan3", "coral"))+
-  ylab("Volume (mm3)")+
+  ylab("Width (mm)")+
   xlab("Days")+
   theme_classic()+
   theme(axis.text.x=element_text(angle=45, hjust=1)); plot1a
 
-#ggsave(plot1a, filename="figures/size/tag_size.png", width=18, height=7)
 ```
 
 We are missing photos of tags 76, 77, 78, and 79 (YC24-099) from the initial time point. 
@@ -256,7 +268,7 @@ plot2<-data%>%
 ggsave(plot2, filename="figures/size/final_width.png", width=8, height=6)
 ```
 
-# Analyze growth 
+# Analyze length and width 
 
 Run a model on final length
 
@@ -264,20 +276,20 @@ Run a model on final length
 model<-data%>%
   filter(date=="20260814")%>%
   
-  lmer((length.mm) ~ family * treatment + (1|tag) + (1|cage), data=.)
+  lmer((length.mm) ~ family * treatment + (1|tag), data=.)
 
-anova(model)
+anova(model, type="II")
 
 qqPlot(residuals(model))
 ```
 
 Family is significant, treatment effects are not significant.  
 
-Type III Analysis of Variance Table with Satterthwaite's method
+Type II Analysis of Variance Table with Satterthwaite's method
                  Sum Sq Mean Sq NumDF  DenDF F value    Pr(>F)    
-family            40463  4495.9     9 15.189 29.3919 5.248e-08 ***
-treatment           146   146.5     1  1.974  0.9577    0.4321    
-family:treatment   1553   172.6     9 15.189  1.1283    0.4009   
+family            33211  3690.1     9 17.404 25.9150 2.446e-08 ***
+treatment            48    48.5     1 14.252  0.3404    0.5687    
+family:treatment   1035   115.0     9 16.546  0.8076    0.6161 
 
 Run a model on final width
 
@@ -285,18 +297,18 @@ Run a model on final width
 model<-data%>%
   filter(date=="20260814")%>%
   
-  lmer((width.mm) ~ family * treatment + (1|tag) + (1|cage), data=.)
+  lmer((width.mm) ~ family * treatment + (1|tag), data=.)
 
-anova(model)
+anova(model, type="II")
 
 qqPlot(residuals(model))
 ```
 
-Type III Analysis of Variance Table with Satterthwaite's method
-                 Sum Sq Mean Sq NumDF   DenDF F value    Pr(>F)    
-family            35012  3890.2     9 10.8545 52.7776 1.075e-07 ***
-treatment             5     5.4     1  1.9689  0.0738    0.8117    
-family:treatment    418    46.5     9 10.8545  0.6308    0.7507 
+Type II Analysis of Variance Table with Satterthwaite's method
+                  Sum Sq Mean Sq NumDF  DenDF F value    Pr(>F)    
+family           24771.3 2752.36     9 15.277 38.1768 7.585e-09 ***
+treatment            0.5    0.53     1 12.518  0.0073    0.9332    
+family:treatment   349.6   38.84     9 14.483  0.5387    0.8240 
 
 Analyze growth to include date.
 
@@ -304,114 +316,936 @@ Run a model on length.
 
 ```{r}
 model<-data%>%
+  mutate(days_num = as.numeric(as.character(days))) %>%
   
-  lmer((length.mm) ~ as.factor(days) * family * treatment + (1|tag) + (1|cage), data=.)
+  lmer((length.mm) ~ days_num * family * treatment + (1|tag), data=.)
 
-summary(model)
 anova(model, type=2)
 
 qqPlot(residuals(model))
 ```
-Model is rank deficient. Will need to use date as a random effect for all measurements. 
 
-Run a model with date as a random effect for length. 
+Run a model with response sqrt transformed. 
 
 ```{r}
-model2<-data%>%
-  
-  lmer((length.mm) ~ family * treatment + (1|tag) + (1|cage) + (1|days), data=.)
-
-summary(model2)
-anova(model2, type=2)
-
-plot(model2)
-
-qqPlot(residuals(model2))
-
 #transform
 model2<-data%>%
+  mutate(days_num = as.numeric(as.character(days))) %>%
+  filter(!family=="YC24-099")%>%
   
-  lmer((length.mm)^(1/2) ~ family * treatment + (1|tag) + (1|cage) + (1|days), data=.)
+  lmer((length.mm)^(1/2) ~ days_num * family * treatment + (1|tag), data=.)
 
 summary(model2)
 anova(model2, type=2)
+
+anova_table <- anova(model2, type = 2)
+
+write.csv(as.data.frame(anova_table), "output/growth/length_model_results.csv")
 
 plot(model2)
 
 qqPlot(residuals(model2))
 
 emm<-emmeans(model2, ~family)
-cld(emm, Letters=letters, adjust="Tukey")
+cld(emm, Letters=letters, adjust="sidak")
 
+trends <- emtrends(model2, ~ family * treatment, var = "days_num")
+summary(trends)
 
+# Compare treatment slopes within each family 
+trends_by_family <- emtrends(model2, ~ treatment | family, var = "days_num")
+summary(trends_by_family)
+pairs(trends_by_family)
+
+# Compare family slopes within each treatment
+trends_by_treat <- emtrends(model2, ~ family | treatment, var = "days_num")
+summary(trends_by_treat)
+pairs(trends_by_treat)
+
+# Compare family slopes 
+trends_by_treat <- emtrends(model2, ~ family, var = "days_num")
+summary(trends_by_treat)
+cld(trends_by_treat)
+
+# All pairwise family × treatment slope comparisons
+pairs(trends)
 ```
 
 Family only, no treatment effects. 
 
 Type II Analysis of Variance Table with Satterthwaite's method
-                  Sum Sq Mean Sq NumDF   DenDF F value   Pr(>F)    
-family           158.341 17.5934     9 15.9488 27.6504 4.44e-08 ***
-treatment          0.078  0.0779     1  2.1874  0.1225   0.7572    
-family:treatment   6.092  0.6768     9 15.6378  1.0638   0.4379   
+                          Sum Sq Mean Sq NumDF   DenDF   F value    Pr(>F)    
+days_num                  4879.4  4879.4     1 2966.98 5456.0204 < 2.2e-16 ***
+family                      74.3     9.3     8   40.35   10.3786 9.539e-08 ***
+treatment                    0.1     0.1     1   30.62    0.0700    0.7931    
+days_num:family            110.3    13.8     8 2963.25   15.4158 < 2.2e-16 ***
+days_num:treatment           0.1     0.1     1 2967.86    0.0661    0.7971    
+family:treatment             6.3     0.8     8   39.05    0.8797    0.5420    
+days_num:family:treatment    7.4     0.9     8 2963.05    1.0324    0.4089  
 
- family   emmean    SE  df asymp.LCL asymp.UCL .group
- YC24-087   6.30 0.779 Inf      4.12      8.48  a    
- YC24-163   6.35 0.780 Inf      4.17      8.54  a    
- YC24-105   6.44 0.780 Inf      4.25      8.62  ab   
- YC24-164   6.70 0.781 Inf      4.52      8.89   bc  
- YC24-153   6.79 0.779 Inf      4.60      8.97    c  
- YC24-099   6.98 0.783 Inf      4.79      9.17    cd 
- YC24-116   7.10 0.780 Inf      4.92      9.29     de
- YC24-148   7.16 0.781 Inf      4.98      9.35     de
- YC24-158   7.23 0.780 Inf      5.04      9.41     de
- YC24-137   7.38 0.780 Inf      5.19      9.56      e
+family   days_num.trend       SE  df asymp.LCL asymp.UCL .group
+ YC24-163        0.00590 0.000264 Inf   0.00538   0.00642  1    
+ YC24-164        0.00600 0.000364 Inf   0.00529   0.00672  1    
+ YC24-087        0.00635 0.000226 Inf   0.00591   0.00679  1    
+ YC24-137        0.00647 0.000329 Inf   0.00582   0.00711  1    
+ YC24-105        0.00695 0.000323 Inf   0.00632   0.00759  12   
+ YC24-148        0.00705 0.000364 Inf   0.00634   0.00777  123  
+ YC24-116        0.00793 0.000315 Inf   0.00732   0.00855   234 
+ YC24-158        0.00854 0.000326 Inf   0.00790   0.00918    34 
+ YC24-153        0.00880 0.000231 Inf   0.00835   0.00925     4 
 
-Run a model with date as a random effect for width 
+Run a model for width 
 
 ```{r}
-model2<-data%>%
-  
-  lmer((width.mm) ~ family * treatment + (1|tag) + (1|cage) + (1|days), data=.)
-
-summary(model2)
-anova(model2, type=2)
-
-plot(model2)
-
-qqPlot(residuals(model2))
-
 #transform
 model2<-data%>%
+  mutate(days_num = as.numeric(as.character(days))) %>%
+  filter(!family=="YC24-099")%>%
   
-  lmer((width.mm)^(1/2) ~ family * treatment + (1|tag) + (1|cage) + (1|days), data=.)
+  lmer((width.mm)^(1/2) ~ days_num * family * treatment + (1|tag), data=.)
 
 summary(model2)
 anova(model2, type=2)
+
+anova_table <- anova(model2, type = 2)
+
+write.csv(as.data.frame(anova_table), "output/growth/width_model_results.csv")
 
 plot(model2)
 
 qqPlot(residuals(model2))
 
 emm<-emmeans(model2, ~family)
-cld(emm, Letters=letters, adjust="Tukey")
+cld(emm, Letters=letters, adjust="sidak")
+
+trends <- emtrends(model2, ~ family * treatment, var = "days_num")
+summary(trends)
+
+# Compare treatment slopes within each family 
+trends_by_family <- emtrends(model2, ~ treatment | family, var = "days_num")
+summary(trends_by_family)
+pairs(trends_by_family)
+
+# Compare family slopes within each treatment
+trends_by_treat <- emtrends(model2, ~ family | treatment, var = "days_num")
+summary(trends_by_treat)
+pairs(trends_by_treat)
+
+# Compare family slopes 
+trends_by_treat <- emtrends(model2, ~ family, var = "days_num")
+summary(trends_by_treat)
+cld(trends_by_treat)
+
+# All pairwise family × treatment slope comparisons
+pairs(trends)
+```
+
+Type II Analysis of Variance Table with Satterthwaite's method
+                          Sum Sq Mean Sq NumDF   DenDF   F value    Pr(>F)    
+days_num                  3467.0  3467.0     1 2964.75 6182.8178 < 2.2e-16 ***
+family                      39.7     5.0     8   36.18    8.8483 1.291e-06 ***
+treatment                    0.4     0.4     1   27.48    0.6752    0.4183    
+days_num:family            138.2    17.3     8 2960.66   30.8144 < 2.2e-16 ***
+days_num:treatment           0.3     0.3     1 2965.73    0.5386    0.4631    
+family:treatment             3.7     0.5     8   34.99    0.8358    0.5776    
+days_num:family:treatment    3.2     0.4     8 2960.45    0.7094    0.6835   
+
+ family   days_num.trend       SE  df asymp.LCL asymp.UCL .group
+ YC24-164        0.00474 0.000288 Inf   0.00417   0.00530  1    
+ YC24-163        0.00484 0.000209 Inf   0.00443   0.00525  1    
+ YC24-087        0.00489 0.000179 Inf   0.00454   0.00524  1    
+ YC24-137        0.00528 0.000260 Inf   0.00477   0.00579  12   
+ YC24-105        0.00599 0.000256 Inf   0.00549   0.00649   23  
+ YC24-148        0.00621 0.000288 Inf   0.00564   0.00677   23  
+ YC24-116        0.00653 0.000249 Inf   0.00604   0.00702    34 
+ YC24-158        0.00757 0.000258 Inf   0.00706   0.00807     45
+ YC24-153        0.00791 0.000183 Inf   0.00755   0.00827      5
+
+# Summary tables length and width 
+
+Summarize data from final time point. 
+```{r}
+se <- function(x) sd(x, na.rm = TRUE) / sqrt(sum(!is.na(x)))
+
+# By family
+size_by_family <- data %>%
+  filter(date == "20260814") %>%
+  group_by(family) %>%
+  summarize(
+    n            = n(),
+    mean_length  = round(mean(length.mm, na.rm = TRUE), 2),
+    se_length    = round(se(length.mm), 2),
+    mean_width   = round(mean(width.mm,  na.rm = TRUE), 2),
+    se_width     = round(se(width.mm),   2),
+    .groups = "drop"
+  ) %>%
+  arrange(family)
+
+knitr::kable(size_by_family,
+  col.names = c("Family", "N", "Mean length (mm)", "SE length",
+                "Mean width (mm)", "SE width"),
+  caption   = "Mean (±SE) oyster length and width by family at final assessment (day 441)")
+
+# By family × treatment
+size_by_family_treatment <- data %>%
+  filter(date == "20260814") %>%
+  group_by(family, treatment) %>%
+  summarize(
+    n            = n(),
+    mean_length  = round(mean(length.mm, na.rm = TRUE), 2),
+    se_length    = round(se(length.mm), 2),
+    mean_width   = round(mean(width.mm,  na.rm = TRUE), 2),
+    se_width     = round(se(width.mm),   2),
+    .groups = "drop"
+  ) %>%
+  arrange(family, treatment)
+
+knitr::kable(size_by_family_treatment,
+  col.names = c("Family", "Treatment", "N", "Mean length (mm)", "SE length",
+                "Mean width (mm)", "SE width"),
+  caption   = "Mean (±SE) oyster length and width by family and treatment at final assessment (day 441)")
+```
+
+# Generate final figure length and width 
+
+Set palette
+```{r}
+family_colors <- c(
+  "#2166AC",   # steel blue
+  "#4DAC26",   # green
+  "#762A83",   # purple
+  "#E6AB02",   # gold
+  "#1A9641",   # dark green
+  "#D01C8B",   # magenta
+  "#A6611A",   # brown
+  "#74ADD1",   # sky blue
+  "#F1B6DA",   # light pink
+  "#404040"   # dark grey
+)
+```
+
+
+```{r}
+growth_plot <- data %>%
+  pivot_longer(cols = c(length.mm, width.mm),
+               names_to  = "metric",
+               values_to = "value") %>%
+  mutate(metric = recode(metric,
+                         "length.mm" = "Length (mm)",
+                         "width.mm"  = "Width (mm)")) %>%
+  group_by(family, days, metric) %>%
+  summarize(mean_val = mean(value, na.rm = TRUE),
+            se_val   = sd(value, na.rm = TRUE) / sqrt(n()),
+            .groups  = "drop") %>%
+  ggplot(aes(x = as.numeric(days), y = mean_val,
+             color = family, fill = family, group = family)) +
+  geom_ribbon(aes(ymin = mean_val - se_val, ymax = mean_val + se_val),
+              alpha = 0.15, color = NA) +
+  geom_line(linewidth = 0.9) +
+  geom_point(size = 2) +
+  facet_wrap(~ metric) +
+  scale_color_manual(values = family_colors) +
+  scale_fill_manual(values  = family_colors) +
+  labs(x = "Days", y = NULL, color = "Family", fill = "Family") +
+  theme_classic(base_size = 11) +
+  ggtitle("A")+
+  theme(legend.position = "right");growth_plot
+
+ggsave(growth_plot, filename = "figures/size/growth_family_length_width.png",
+       width = 8, height = 5)
+```
+
+Now by treatment. 
+```{r}
+growth_plot <- data %>%
+  pivot_longer(cols = c(length.mm, width.mm),
+               names_to  = "metric",
+               values_to = "value") %>%
+  mutate(metric = recode(metric,
+                         "length.mm" = "Length (mm)",
+                         "width.mm"  = "Width (mm)")) %>%
+  group_by(treatment, days, metric) %>%
+  summarize(mean_val = mean(value, na.rm = TRUE),
+            se_val   = sd(value, na.rm = TRUE) / sqrt(n()),
+            .groups  = "drop") %>%
+  ggplot(aes(x = as.numeric(days), y = mean_val,
+             color = treatment, fill = treatment, group = treatment)) +
+  geom_ribbon(aes(ymin = mean_val - se_val, ymax = mean_val + se_val),
+              alpha = 0.15, color = NA) +
+  geom_line(linewidth = 0.9) +
+  ggtitle("B")+
+  geom_point(size = 2) +
+  facet_wrap(~ metric) +
+  scale_color_manual(values = c("cyan3", "coral"), labels=c("Control", "Primed")) +
+  scale_fill_manual(values  = c("cyan3", "coral"), labels=c("Control", "Primed")) +
+  labs(x = "Days", y = NULL, color = "Treatment", fill = "Treatment") +
+  theme_classic(base_size = 11) +
+  theme(legend.position = "right");growth_plot
+
+ggsave(growth_plot, filename = "figures/size/growth_treatment_length_width.png",
+       width = 8, height = 5)
+```
+
+```{r}
+# Summarize by family x treatment x days
+growth_summary <- data %>%
+  pivot_longer(cols = c(length.mm, width.mm),
+               names_to  = "metric",
+               values_to = "value") %>%
+  group_by(family, treatment, days, metric) %>%
+  summarize(mean_val = mean(value, na.rm = TRUE),
+            se_val   = sd(value, na.rm = TRUE) / sqrt(n()),
+            .groups  = "drop")
+
+# Length by family x treatment
+plot_length <- growth_summary %>%
+  filter(metric == "length.mm") %>%
+  ggplot(aes(x = as.numeric(days), y = mean_val,
+             color = treatment, fill = treatment, group = treatment)) +
+  geom_ribbon(aes(ymin = mean_val - se_val, ymax = mean_val + se_val),
+              alpha = 0.2, color = NA) +
+  geom_line(linewidth = 0.9) +
+  geom_point(size = 2) +
+  facet_wrap(~ family, nrow = 2) +
+  scale_color_manual(values = c("cyan3", "coral"), labels=c("Control", "Primed")) +
+  scale_fill_manual(values  = c("cyan3", "coral"), labels=c("Control", "Primed")) +
+  labs(x = "Days", y = "Length (mm)", color = "Treatment", fill = "Treatment") +
+  theme_classic(base_size = 11) +
+  theme(legend.position  = "top",
+        strip.text       = element_text(face = "bold"))
+
+ggsave(plot_length, filename = "figures/size/growth_length_by_family_treatment.png",
+       width = 10, height = 6)
+
+# Width by family x treatment
+plot_width <- growth_summary %>%
+  filter(metric == "width.mm") %>%
+  ggplot(aes(x = as.numeric(days), y = mean_val,
+             color = treatment, fill = treatment, group = treatment)) +
+  geom_ribbon(aes(ymin = mean_val - se_val, ymax = mean_val + se_val),
+              alpha = 0.2, color = NA) +
+  geom_line(linewidth = 0.9) +
+  geom_point(size = 2) +
+  facet_wrap(~ family, nrow = 2) +
+  scale_color_manual(values = c("cyan3", "coral"), labels=c("Control", "Primed")) +
+  scale_fill_manual(values  = c("cyan3", "coral"), labels=c("Control", "Primed")) +
+  labs(x = "Days", y = "Width (mm)", color = "Treatment", fill = "Treatment") +
+  theme_classic(base_size = 11) +
+  theme(legend.position  = "top",
+        strip.text       = element_text(face = "bold"))
+
+ggsave(plot_width, filename = "figures/size/growth_width_by_family_treatment.png",
+       width = 10, height = 6)
+
+plot_length
+plot_width
+```
+
+Create publication figure. 
+```{r}
+library(cowplot)
+library(patchwork)
+
+# ── Shared summary ───────────────────────────────────────────────────────────
+growth_long <- data %>%
+  pivot_longer(cols = c(length.mm, width.mm),
+               names_to = "metric", values_to = "value") %>%
+  mutate(metric = recode(metric,
+                         "length.mm" = "Length (mm)",
+                         "width.mm"  = "Width (mm)"))
+
+# ── Helper: main family trajectory plot (one metric) ────────────────────────
+make_family_plot <- function(metric_name, show_legend = TRUE) {
+  growth_long %>%
+    filter(metric == metric_name) %>%
+    group_by(family, days) %>%
+    summarize(mean_val = mean(value, na.rm = TRUE),
+              se_val   = sd(value,  na.rm = TRUE) / sqrt(n()),
+              .groups  = "drop") %>%
+    ggplot(aes(x = as.numeric(days), y = mean_val,
+               color = family, fill = family, group = family)) +
+    geom_ribbon(aes(ymin = mean_val - se_val, ymax = mean_val + se_val),
+                alpha = 0.15, color = NA) +
+    geom_line(linewidth = 0.9) +
+    geom_point(size = 2) +
+    scale_color_manual(values = family_colors) +
+    scale_fill_manual(values  = family_colors) +
+    labs(x = "Days", y = metric_name, color = "Family", fill = "Family") +
+    theme_classic(base_size = 14) +
+    coord_cartesian(ylim = c(0, NA)) +
+    theme(legend.position   = if (show_legend) c(0.1, 0.8) else "none",
+          legend.background = element_rect(fill = "white", color = "gray80", linewidth = 0.3),
+          legend.key.size   = unit(0.4, "cm"),
+          legend.text       = element_text(size = 11))
+}
+
+# ── Helper: treatment inset plot (one metric, minimal styling) ───────────────
+make_treat_inset <- function(metric_name) {
+  growth_long %>%
+    filter(metric == metric_name) %>%
+    group_by(treatment, days) %>%
+    summarize(mean_val = mean(value, na.rm = TRUE),
+              se_val   = sd(value,  na.rm = TRUE) / sqrt(n()),
+              .groups  = "drop") %>%
+    ggplot(aes(x = as.numeric(days), y = mean_val,
+               color = treatment, fill = treatment, group = treatment)) +
+    geom_ribbon(aes(ymin = mean_val - se_val, ymax = mean_val + se_val),
+                alpha = 0.2, color = NA) +
+    geom_line(linewidth = 0.7) +
+    geom_point(size = 1.5) +
+    coord_cartesian(ylim = c(0, NA)) +
+    scale_color_manual(values = c("cyan3", "coral"),
+                       labels = c("Control", "Primed")) +
+    scale_fill_manual(values  = c("cyan3", "coral"),
+                      labels  = c("Control", "Primed")) +
+    labs(x = NULL, y = NULL, color = NULL, fill = NULL) +
+    theme_classic(base_size = 11) +
+    theme(legend.position  = "bottom",
+          legend.key.size  = unit(0.4, "cm"),
+          legend.text      = element_text(size = 10),
+          plot.background  = element_rect(color = "white", linewidth = 0.5,
+                                          fill  = "white"))
+}
+
+# ── Build and combine ────────────────────────────────────────────────────────
+p_len_inset <- make_treat_inset("Length (mm)")
+p_wid_inset <- make_treat_inset("Width (mm)")
+
+p_len <- make_family_plot("Length (mm)", show_legend = TRUE)
+p_wid <- make_family_plot("Width (mm)",  show_legend = FALSE)
+
+p_len_final <- ggdraw(p_len) +
+  draw_plot(p_len_inset, x = 0.55, y = 0.1, width = 0.38, height = 0.38)
+
+p_wid_final <- ggdraw(p_wid) +
+  draw_plot(p_wid_inset, x = 0.55, y = 0.1, width = 0.38, height = 0.38)
+
+final_plot <- plot_grid(p_len_final, p_wid_final,
+                        nrow = 1, labels = c("A", "B"), label_size = 15)
+
+ggsave(final_plot, filename = "figures/size/growth_family_treatment_inset.png",
+       width = 14, height = 7)
+
+final_plot
+```
+
+# Plot oyster combined size index 
+
+Calculate surface 2D are of an oyster as an ellipse. 
+```{r}
+data<-data%>%
+  mutate(surface.area=(pi/4)*length.mm*width.mm)
+
+hist(data$surface.area)
+```
+
+```{r}
+plot1a<-data%>%
+  
+  ggplot(aes(x=as.numeric(days), y=surface.area, color=treatment))+
+  facet_wrap(~family, nrow=2)+
+  geom_point(position=position_dodge(0.75))+
+  geom_smooth(aes(group=treatment), method="loess")+
+  scale_color_manual(values=c("cyan3", "coral"))+
+  scale_fill_manual(values=c("cyan3", "coral"))+
+  ylab("Surface Area (mm2)")+
+  xlab("Days")+
+  theme_classic()+
+  theme(axis.text.x=element_text(angle=45, hjust=1)); plot1a
+
+ggsave(plot1a, filename="figures/size/family_treatment_surfacearea.png", width=12, height=6)
+```
+
+```{r}
+plot1a<-data%>%
+  
+  ggplot(aes(x=as.factor(days), y=(surface.area), color=treatment))+
+  facet_wrap(~family, nrow=2)+
+  geom_boxplot(position=position_dodge(0.65))+
+  geom_point(position=position_jitterdodge(0.1))+
+  scale_color_manual(values=c("cyan3", "coral"))+
+  ylab("Surface Area (mm2)")+
+  xlab("Days")+
+  theme_classic()+
+  theme(axis.text.x=element_text(angle=45, hjust=1)); plot1a
+
+ggsave(plot1a, filename="figures/size/family_treatment_surfacearea_box.png", width=12, height=7)
+```
+
+Look at only final volume3 
+
+```{r}
+plot2<-data%>%
+  filter(date=="20260814")%>%
+  
+  ggplot(aes(x=family, y=(surface.area), color=treatment))+
+  geom_boxplot()+
+  geom_point(position=position_jitterdodge(0.1))+
+  scale_color_manual(values=c("cyan3", "coral"))+
+  ylab("Surface Area (mm2)")+
+  xlab("Family")+
+  theme_classic()+
+  theme(axis.text.x=element_text(angle=45, hjust=1)); plot2
+
+ggsave(plot2, filename="figures/size/final_surfacearea.png", width=8, height=6)
+```
+
+# Model oyster surface area 
+
+Run a model on final surface area
+
+```{r}
+model<-data%>%
+  filter(date=="20260814")%>%
+  
+  lmer((surface.area) ~ family * treatment + (1|tag), data=.)
+
+anova(model, type="II")
+
+qqPlot(residuals(model))
+```
+
+Family is significant, treatment effects are not significant.  
+
+Type II Analysis of Variance Table with Satterthwaite's method
+                    Sum Sq  Mean Sq NumDF  DenDF F value    Pr(>F)    
+family           187090000 20787778     9 17.430 35.3016 2.024e-09 ***
+treatment           197851   197851     1 14.257  0.3360    0.5712    
+family:treatment   2840294   315588     9 16.807  0.5359    0.8286 
+
+Run a model on surface area 
+
+```{r}
+model<-data%>%
+  
+  lmer((surface.area) ~ as.factor(days) + family * treatment + (1|tag), data=.)
+
+anova(model, type=2)
+
+qqPlot(residuals(model))
+```
+
+Run a model with response cube root transformed. 
+
+```{r}
+#transform
+model2<-data%>%
+  mutate(days_num = as.numeric(as.character(days))) %>%
+  filter(!family=="YC24-099")%>%
+  
+  lmer((surface.area)^(1/3) ~ days_num * family * treatment + (1|tag), data=.)
+
+summary(model2)
+anova(model2, type=2)
+
+anova_table <- anova(model2, type = 2)
+
+write.csv(as.data.frame(anova_table), "output/growth/sa_model_results.csv")
+
+plot(model2)
+
+qqPlot(residuals(model2))
+
+emm<-emmeans(model2, ~family)
+cld(emm, Letters=letters, adjust="sidak")
+
+trends <- emtrends(model2, ~ family * treatment, var = "days_num")
+summary(trends)
+
+# Compare treatment slopes within each family 
+trends_by_family <- emtrends(model2, ~ treatment | family, var = "days_num")
+summary(trends_by_family)
+pairs(trends_by_family)
+
+# Compare family slopes within each treatment
+trends_by_treat <- emtrends(model2, ~ family | treatment, var = "days_num")
+summary(trends_by_treat)
+pairs(trends_by_treat)
+
+# Compare family slopes 
+trends_by_treat <- emtrends(model2, ~ family, var = "days_num")
+summary(trends_by_treat)
+cld(trends_by_treat)
+
+# All pairwise family × treatment slope comparisons
+pairs(trends)
+
 ```
 
 Family only, no treatment effects. 
 
 Type II Analysis of Variance Table with Satterthwaite's method
-                  Sum Sq Mean Sq NumDF   DenDF F value    Pr(>F)    
-family           120.529 13.3922     9 13.6575 31.7862 1.141e-07 ***
-treatment          0.027  0.0269     1  2.1861  0.0637    0.8224    
-family:treatment   2.658  0.2954     9 13.4306  0.7011    0.6990  
+                           Sum Sq Mean Sq NumDF   DenDF   F value    Pr(>F)    
+days_num                  19922.8 19922.8     1 2964.09 6666.4310 < 2.2e-16 ***
+family                      208.0    26.0     8   35.01    8.6991 1.883e-06 ***
+treatment                     0.9     0.9     1   27.01    0.3090    0.5829    
+days_num:family             720.5    90.1     8 2960.97   30.1347 < 2.2e-16 ***
+days_num:treatment            0.1     0.1     1 2964.91    0.0453    0.8314    
+family:treatment             20.3     2.5     8   33.99    0.8473    0.5687    
+days_num:family:treatment    21.1     2.6     8 2960.92    0.8813    0.5313   
 
- family   emmean    SE  df asymp.LCL asymp.UCL .group 
- YC24-087   5.05 0.654 Inf      3.22      6.88  a     
- YC24-163   5.12 0.654 Inf      3.29      6.95  ab    
- YC24-105   5.39 0.654 Inf      3.56      7.22   bc   
- YC24-164   5.49 0.655 Inf      3.66      7.32    cd  
- YC24-116   5.75 0.654 Inf      3.92      7.58     de 
- YC24-099   5.78 0.656 Inf      3.95      7.62     def
- YC24-153   5.83 0.654 Inf      4.00      7.66      ef
- YC24-148   5.90 0.655 Inf      4.06      7.73      ef
- YC24-137   5.93 0.654 Inf      4.10      7.77      ef
- YC24-158   6.11 0.654 Inf      4.28      7.94       f
+ family   days_num.trend       SE  df asymp.LCL asymp.UCL .group 
+ YC24-163         0.0114 0.000483 Inf    0.0105    0.0124  1     
+ YC24-164         0.0117 0.000665 Inf    0.0104    0.0130  12    
+ YC24-087         0.0119 0.000413 Inf    0.0111    0.0127  12    
+ YC24-137         0.0132 0.000601 Inf    0.0120    0.0144  123   
+ YC24-105         0.0139 0.000591 Inf    0.0128    0.0151   234  
+ YC24-148         0.0148 0.000666 Inf    0.0135    0.0161    34  
+ YC24-116         0.0160 0.000575 Inf    0.0148    0.0171     45 
+ YC24-158         0.0181 0.000596 Inf    0.0169    0.0193      56
+ YC24-153         0.0186 0.000422 Inf    0.0178    0.0195       6
+ 
+Essentially the same answer as length and width. 
+
+Extract slope values. 
+```{r}
+# Step 1: Get slopes on sqrt(mm) scale from the model
+trends <- emtrends(model2, ~ family * treatment, var = "days_num")
+trends_df <- as.data.frame(trends)
+# days_num.trend is the slope in cuberoot(mm)/day
+
+# Get model-predicted values at day 0 and day 441
+pred <- emmeans(model2, ~ days_num | family * treatment,
+                at = list(days_num = c(0, 441)))
+pred_df <- as.data.frame(pred)
+
+# Back-transform and compute slope in mm/day
+slopes_mm <- pred_df %>%
+  mutate(sa_mm2 = emmean^3) %>%
+  arrange(family, treatment, days_num) %>%
+  group_by(family, treatment) %>%
+  summarize(
+    sa_day0   = sa_mm2[days_num == 0],
+    sa_day441 = sa_mm2[days_num == 441],
+    slope_mm_per_day = (sa_day441 - sa_day0) / 441,
+    .groups = "drop"
+  )
+
+print(slopes_mm)
+write.csv(slopes_mm, "output/growth/family_treatment_SA_slopes.csv", row.names = FALSE)
+
+# Get model-predicted values at day 0 and day 441
+pred <- emmeans(model2, ~ days_num | family,
+                at = list(days_num = c(0, 441)))
+pred_df <- as.data.frame(pred)
+
+# Back-transform and compute slope in mm/day
+slopes_mm <- pred_df %>%
+  mutate(sa_mm2 = emmean^3) %>%
+  arrange(family, days_num) %>%
+  group_by(family) %>%
+  summarize(
+    sa_day0   = sa_mm2[days_num == 0],
+    sa_day441 = sa_mm2[days_num == 441],
+    slope_mm_per_day = (sa_day441 - sa_day0) / 441,
+    .groups = "drop"
+  )
+
+print(slopes_mm)
+write.csv(slopes_mm, "output/growth/family_SA_slopes.csv", row.names = FALSE)
+```
+
+Summarize data from final time point. 
+```{r}
+se <- function(x) sd(x, na.rm = TRUE) / sqrt(sum(!is.na(x)))
+
+# By family
+size_by_family <- data %>%
+  filter(date == "20260814") %>%
+  group_by(family) %>%
+  summarize(
+    n            = n(),
+    mean_length  = round(mean(length.mm, na.rm = TRUE), 2),
+    se_length    = round(se(length.mm), 2),
+    mean_width   = round(mean(width.mm,  na.rm = TRUE), 2),
+    se_width     = round(se(width.mm),   2),
+    .groups = "drop"
+  ) %>%
+  arrange(family)
+
+knitr::kable(size_by_family,
+  col.names = c("Family", "N", "Mean length (mm)", "SE length",
+                "Mean width (mm)", "SE width"),
+  caption   = "Mean (±SE) oyster length and width by family at final assessment (day 441)")
+
+# By family × treatment
+size_by_family_treatment <- data %>%
+  filter(date == "20260814") %>%
+  group_by(family, treatment) %>%
+  summarize(
+    n            = n(),
+    mean_length  = round(mean(length.mm, na.rm = TRUE), 2),
+    se_length    = round(se(length.mm), 2),
+    mean_width   = round(mean(width.mm,  na.rm = TRUE), 2),
+    se_width     = round(se(width.mm),   2),
+    .groups = "drop"
+  ) %>%
+  arrange(family, treatment)
+
+knitr::kable(size_by_family_treatment,
+  col.names = c("Family", "Treatment", "N", "Mean length (mm)", "SE length",
+                "Mean width (mm)", "SE width"),
+  caption   = "Mean (±SE) oyster length and width by family and treatment at final assessment (day 441)")
+
+write_csv(size_by_family, file="output/growth/family_growth_summary.csv")
+write_csv(size_by_family_treatment, file="output/growth/family_treatment_growth_summary.csv")
+```
+
+# Generate final figure surface area
+
+
+```{r}
+growth_plot <- data %>%
+  pivot_longer(cols = c(surface.area),
+               names_to  = "metric",
+               values_to = "value") %>%
+  mutate(metric = recode(metric,
+                         "surface.area" = "Surface Area (mm2)"))%>%
+  group_by(family, days, metric) %>%
+  summarize(mean_val = mean(value, na.rm = TRUE),
+            se_val   = sd(value, na.rm = TRUE) / sqrt(n()),
+            .groups  = "drop") %>%
+  ggplot(aes(x = as.numeric(days), y = mean_val,
+             color = family, fill = family, group = family)) +
+  geom_ribbon(aes(ymin = mean_val - se_val, ymax = mean_val + se_val),
+              alpha = 0.15, color = NA) +
+  geom_line(linewidth = 0.9) +
+  geom_point(size = 2) +
+  facet_wrap(~ metric) +
+  scale_color_manual(values = family_colors) +
+  scale_fill_manual(values  = family_colors) +
+  labs(x = "Days", y = NULL, color = "Family", fill = "Family") +
+  theme_classic(base_size = 11) +
+  ggtitle("C")+
+  theme(legend.position = "right");growth_plot
+
+ggsave(growth_plot, filename = "figures/size/growth_family_surface_area.png",
+       width = 5, height = 5)
+```
+
+Now by treatment. 
+```{r}
+growth_plot <- data %>%
+  pivot_longer(cols = c(surface.area),
+               names_to  = "metric",
+               values_to = "value") %>%
+  mutate(metric = recode(metric,
+                         "surface.area" = "Surface Area (mm2)"))%>%
+  group_by(treatment, days, metric) %>%
+  summarize(mean_val = mean(value, na.rm = TRUE),
+            se_val   = sd(value, na.rm = TRUE) / sqrt(n()),
+            .groups  = "drop") %>%
+  ggplot(aes(x = as.numeric(days), y = mean_val,
+             color = treatment, fill = treatment, group = treatment)) +
+  geom_ribbon(aes(ymin = mean_val - se_val, ymax = mean_val + se_val),
+              alpha = 0.15, color = NA) +
+  geom_line(linewidth = 0.9) +
+  geom_point(size = 2) +
+  facet_wrap(~ metric) +
+  scale_color_manual(values = c("cyan3", "coral"), labels=c("Control", "Primed")) +
+  scale_fill_manual(values  = c("cyan3", "coral"), labels=c("Control", "Primed")) +
+  labs(x = "Days", y = NULL, color = "Treatment", fill = "Treatment") +
+  theme_classic(base_size = 11) +
+  ggtitle("C")+
+  theme(legend.position = "right");growth_plot
+
+ggsave(growth_plot, filename = "figures/size/growth_treatment_surface_area.png",
+       width = 5, height = 5)
+```
+
+```{r}
+# Summarize by family x treatment x days
+growth_summary <- data %>%
+  pivot_longer(cols = c(surface.area),
+               names_to  = "metric",
+               values_to = "value") %>%
+  group_by(family, treatment, days, metric) %>%
+  summarize(mean_val = mean(value, na.rm = TRUE),
+            se_val   = sd(value, na.rm = TRUE) / sqrt(n()),
+            .groups  = "drop")
+
+# Length by family x treatment
+plot_sa <- growth_summary %>%
+  filter(metric == "surface.area") %>%
+  ggplot(aes(x = as.numeric(days), y = mean_val,
+             color = treatment, fill = treatment, group = treatment)) +
+  geom_ribbon(aes(ymin = mean_val - se_val, ymax = mean_val + se_val),
+              alpha = 0.2, color = NA) +
+  geom_line(linewidth = 0.9) +
+  geom_point(size = 2) +
+  facet_wrap(~ family, nrow = 2) +
+  scale_color_manual(values = c("cyan3", "coral"), labels=c("Control", "Primed")) +
+  scale_fill_manual(values  = c("cyan3", "coral"), labels=c("Control", "Primed")) +
+  labs(x = "Days", y = "Surface Area (mm2)", color = "Treatment", fill = "Treatment") +
+  theme_classic(base_size = 11) +
+  theme(legend.position  = "top",
+        strip.text       = element_text(face = "bold"))
+
+ggsave(plot_sa, filename = "figures/size/growth_surfacearea_by_family_treatment.png",
+       width = 6, height = 6)
+
+```
+
+Create publication figure. 
+```{r}
+
+# ── Shared summary ───────────────────────────────────────────────────────────
+growth_long <- data %>%
+  pivot_longer(cols = c(length.mm, width.mm, surface.area),
+               names_to = "metric", values_to = "value") %>%
+  mutate(metric = recode(metric,
+                         "length.mm" = "Length (mm)",
+                         "width.mm"  = "Width (mm)", 
+                         "surface.area" = "Surface Area (mm2)"))
+
+# ── Helper: main family trajectory plot (one metric) ────────────────────────
+make_family_plot <- function(metric_name, show_legend = TRUE) {
+  growth_long %>%
+    filter(metric == metric_name) %>%
+    group_by(family, days) %>%
+    summarize(mean_val = mean(value, na.rm = TRUE),
+              se_val   = sd(value,  na.rm = TRUE) / sqrt(n()),
+              .groups  = "drop") %>%
+    ggplot(aes(x = as.numeric(days), y = mean_val,
+               color = family, fill = family, group = family)) +
+    geom_ribbon(aes(ymin = mean_val - se_val, ymax = mean_val + se_val),
+                alpha = 0.15, color = NA) +
+    geom_line(linewidth = 0.9) +
+    geom_point(size = 2) +
+    scale_color_manual(values = family_colors) +
+    scale_fill_manual(values  = family_colors) +
+    labs(x = "Days", y = metric_name, color = "Family", fill = "Family") +
+    theme_classic(base_size = 14) +
+    coord_cartesian(ylim = c(0, NA)) +
+    theme(legend.position   = if (show_legend) c(0.12, 0.8) else "none",
+          legend.background = element_rect(fill = "white", color = "gray80", linewidth = 0.3),
+          legend.key.size   = unit(0.4, "cm"),
+          legend.text       = element_text(size = 11))
+}
+
+# ── Helper: treatment inset plot (one metric, minimal styling) ───────────────
+make_treat_inset <- function(metric_name) {
+  growth_long %>%
+    filter(metric == metric_name) %>%
+    group_by(treatment, days) %>%
+    summarize(mean_val = mean(value, na.rm = TRUE),
+              se_val   = sd(value,  na.rm = TRUE) / sqrt(n()),
+              .groups  = "drop") %>%
+    ggplot(aes(x = as.numeric(days), y = mean_val,
+               color = treatment, fill = treatment, group = treatment)) +
+    geom_ribbon(aes(ymin = mean_val - se_val, ymax = mean_val + se_val),
+                alpha = 0.2, color = NA) +
+    geom_line(linewidth = 0.7) +
+    geom_point(size = 1.5) +
+    coord_cartesian(ylim = c(0, NA)) +
+    scale_color_manual(values = c("cyan3", "coral"),
+                       labels = c("Control", "Primed")) +
+    scale_fill_manual(values  = c("cyan3", "coral"),
+                      labels  = c("Control", "Primed")) +
+    labs(x = NULL, y = NULL, color = NULL, fill = NULL) +
+    theme_classic(base_size = 11) +
+    theme(legend.position  = c(0.75, 0.25),
+      legend.key.size  = unit(0.4, "cm"),
+      legend.text      = element_text(size = 10),
+      plot.background  = element_rect(color = "white", linewidth = 0.5,
+                                      fill  = "white"))
+}
+
+# ── Build and combine ────────────────────────────────────────────────────────
+p_len_inset <- make_treat_inset("Length (mm)")
+p_wid_inset <- make_treat_inset("Width (mm)")
+p_sa_inset <- make_treat_inset("Surface Area (mm2)")
+
+p_len <- make_family_plot("Length (mm)", show_legend = TRUE)
+p_wid <- make_family_plot("Width (mm)",  show_legend = FALSE)
+p_sa <- make_family_plot("Surface Area (mm2)",  show_legend = FALSE)
+
+p_len_final <- ggdraw(p_len) +
+  draw_plot(p_len_inset, x = 0.55, y = 0.09, width = 0.4, height = 0.25)
+
+p_wid_final <- ggdraw(p_wid) +
+  draw_plot(p_wid_inset, x = 0.55, y = 0.09, width = 0.4, height = 0.25)
+
+p_sa_final <- ggdraw(p_sa) +
+  draw_plot(p_sa_inset, x = 0.55, y = 0.09, width = 0.4, height = 0.25)
+
+final_plot <- plot_grid(p_len_final, p_wid_final, p_sa_final,
+                        nrow = 1, labels = c("A", "B", "C"), label_size = 18)
+
+ggsave(final_plot, filename = "figures/size/growth_family_treatment_inset.png",
+       width = 20, height = 7)
+
+final_plot
+```
+
+Plot slopes
+```{r}
+# Get predictions across full time range
+pred_grid <- emmeans(model2, ~ days_num | family * treatment,
+                     at = list(days_num = seq(0, 441, by = 10)))
+
+pred_df <- as.data.frame(pred_grid) %>%
+  mutate(
+    length_mm     = emmean^2,
+    lower_mm      = asymp.LCL^2,
+    upper_mm      = asymp.UCL^2
+  )
+
+ggplot(pred_df, aes(x = days_num, y = length_mm,
+                    color = treatment, fill = treatment)) +
+  geom_ribbon(aes(ymin = lower_mm, ymax = upper_mm), alpha = 0.2, color = NA) +
+  geom_line(linewidth = 0.9) +
+  facet_wrap(~ family, nrow = 2) +
+  scale_color_manual(values = c("cyan3", "coral"),
+                     labels = c("Control", "Primed")) +
+  scale_fill_manual(values  = c("cyan3", "coral"),
+                    labels  = c("Control", "Primed")) +
+  labs(x = "Days", y = "Length (mm)", color = "Treatment", fill = "Treatment") +
+  theme_classic(base_size = 13)
+```
+
+# Summary tables
+
+Summarize data from final time point. 
+```{r}
+se <- function(x) sd(x, na.rm = TRUE) / sqrt(sum(!is.na(x)))
+
+# By family
+size_by_family <- data %>%
+  filter(date == "20260814") %>%
+  group_by(family) %>%
+  summarize(
+    n            = n(),
+    mean_length  = round(mean(length.mm, na.rm = TRUE), 2),
+    se_length    = round(se(length.mm), 2),
+    mean_width   = round(mean(width.mm,  na.rm = TRUE), 2),
+    se_width     = round(se(width.mm),   2),
+    mean_sa   = round(mean(surface.area,  na.rm = TRUE), 2),
+    se_sa     = round(se(surface.area),   2),
+    .groups = "drop"
+  ) %>%
+  arrange(family)
+
+knitr::kable(size_by_family)
+
+# By family × treatment
+size_by_family_treatment <- data %>%
+  filter(date == "20260814") %>%
+  group_by(family, treatment) %>%
+  summarize(
+    n            = n(),
+    mean_length  = round(mean(length.mm, na.rm = TRUE), 2),
+    se_length    = round(se(length.mm), 2),
+    mean_width   = round(mean(width.mm,  na.rm = TRUE), 2),
+    se_width     = round(se(width.mm),   2),
+    mean_sa   = round(mean(surface.area,  na.rm = TRUE), 2),
+    se_sa     = round(se(surface.area),   2),
+    .groups = "drop"
+  ) %>%
+  arrange(family, treatment)
+
+knitr::kable(size_by_family_treatment)
+
+write_csv(size_by_family, file="output/growth/family_growth_summary.csv")
+write_csv(size_by_family_treatment, file="output/growth/family_treatment_growth_summary.csv")
+```

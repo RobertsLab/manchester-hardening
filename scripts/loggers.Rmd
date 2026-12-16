@@ -79,33 +79,246 @@ Experiment tanks during hardening
 ```{r}
 temp_plot<-tidbits%>%
   filter(DateTime < as.POSIXct("2025-06-16 04:00:00"))%>%
+  filter(DateTime > as.POSIXct("2025-05-31 04:00:00"))%>%
   
   ggplot(aes(x=DateTime, y=temp.C, colour=treatment))+
   geom_point(alpha=0.7)+
   ylab("Temperature (°C)")+
-  scale_colour_manual(values=c("darkblue", "darkred"))+
+  scale_colour_manual(values=c("cyan3", "coral"), name = "Priming Treatment", labels=c("Control", "Primed"))+
   xlab("Date")+
-  ggtitle("Manchester")+
-  ylim(10,26)+
+  ggtitle("A. Thermal Priming")+
+  geom_hline(yintercept=25, linetype="dashed")+
+  ylim(10,27)+
+  scale_x_datetime(
+    date_breaks = "3 days",      # Controls tick frequency
+    date_labels = "%b %d"   # Controls text format (e.g., "Dec 10 14:00")
+  )+
   theme_classic(); temp_plot
 
-ggsave(temp_plot, filename="figures/loggers/Manchester_loggers_experiment.png", width=8, height=4)
+ggsave(temp_plot, filename="figures/loggers/Manchester_loggers_experiment.png", width=6, height=4)
 ```
+
+Show 24 hr average period
+```{r}
+temp_plot <- tidbits %>%
+  filter(DateTime < as.POSIXct("2025-06-16 04:00:00"))%>%
+  filter(DateTime > as.POSIXct("2025-05-31 04:00:00"))%>%
+  mutate(hour = hour(DateTime)) %>%
+
+  ggplot(aes(x = hour, y = temp.C, colour = treatment)) +
+
+  # All individual raw data points
+  geom_point(alpha = 0.2, size = 1) +
+
+  # LOESS smooth with 95% confidence interval
+  geom_smooth(
+    aes(group = treatment, fill = treatment),
+    method = "loess",
+    se = TRUE,
+    linewidth = 1.2,
+    alpha = 0.2
+  ) +
+
+  ylab("Temperature (°C)") +
+  scale_colour_manual(
+    values = c("cyan3", "coral"),
+    name = "Priming Treatment",
+    labels = c("Control", "Primed")
+  ) +
+  scale_fill_manual(
+    values = c("cyan3", "coral"),
+    guide = "none"
+  ) +
+  xlab("Hour of Day") +
+  ggtitle("B. 24-Hour Priming Profile") +
+  geom_hline(yintercept = 25, linetype = "dashed") +
+  scale_x_continuous(
+    breaks = seq(0, 24, 4),
+    limits = c(0, 23)
+  ) +
+  coord_cartesian(ylim = c(10, 27)) +
+  theme_classic()+
+  theme(
+    legend.position="none"
+  ); temp_plot
+
+ggsave(temp_plot, filename="figures/loggers/Manchester_loggers_experiment_24h.png", width=4, height=4)
+```
+
 
 Field cages
 ```{r}
 temp_plot2<-tidbits%>%
   filter(DateTime > as.POSIXct("2025-06-16 07:00:00"))%>%
-  
+
+  # Remove days where cages were pulled out for assessment
+  filter(!as.Date(DateTime) %in% as.Date(c(
+    "2025-09-23",
+    "2026-05-28",
+    "2026-08-14", 
+    "2026-01-06"
+  ))) %>%
+
+  # Thin points
+  slice(seq(1, n(), by=10)) %>%
+
   ggplot(aes(x=DateTime, y=temp.C))+
   geom_point(alpha=0.2, colour="darkgray")+
+  geom_smooth(aes(group=1), method="loess", colour="black", se=FALSE)+
+
+  # Vertical dotted lines for assessment dates
+  geom_vline(
+    xintercept = as.POSIXct(c(
+      "2025-09-23",
+      "2026-05-28",
+      "2026-08-14"
+    )),
+    linetype = "dotted",
+    colour = "black",
+    linewidth = 1
+  )+
+
   ylab("Temperature (°C)")+
   xlab("Date")+
-  ggtitle("Manchester")+
-  #ylim(10,20)+
-  geom_smooth(aes(group=1), method="loess", colour="black", se=FALSE)+
-  theme_classic()#; temp_plot2
+  ylim(5,18)+
+  ggtitle("C. Field Deployment")+
+  theme_classic(); temp_plot2
 
-ggsave(temp_plot2, filename="figures/loggers/Manchester_loggers_field.png", width=8, height=4)
+ggsave(temp_plot2, filename="figures/loggers/Manchester_loggers_field.png", width=9, height=4)
+```
+
+Calculate average and standard deviation of treatment temperatures 
+
+Per tank 
+```{r}
+#overall mean
+tidbits%>%
+  filter(DateTime < as.POSIXct("2025-06-16 04:00:00"))%>%
+  group_by(tank, treatment)%>%
+  summarize(mean=mean(temp.C), sd=sd(temp.C))
+
+#only during heating time 
+tidbits %>%
+  filter(
+    DateTime < as.POSIXct("2025-06-16 04:00:00", tz = attr(DateTime, "tzone")),
+    hour(DateTime) >= 22 | hour(DateTime) < 4
+  ) %>%
+  group_by(tank, treatment) %>%
+  summarize(
+    mean = mean(temp.C, na.rm = TRUE),
+    sd   = sd(temp.C, na.rm = TRUE),
+    .groups = "drop"
+  )
+```
+
+All tanks
+```{r}
+#overall mean
+tidbits%>%
+  filter(DateTime < as.POSIXct("2025-06-16 04:00:00"))%>%
+  group_by(treatment)%>%
+  summarize(mean=mean(temp.C), sd=sd(temp.C))
+
+#only during heating time 
+tidbits %>%
+  filter(
+    DateTime < as.POSIXct("2025-06-16 04:00:00", tz = attr(DateTime, "tzone")),
+    hour(DateTime) >= 22 | hour(DateTime) < 4
+  ) %>%
+  group_by(treatment) %>%
+  summarize(
+    mean = mean(temp.C, na.rm = TRUE),
+    sd   = sd(temp.C, na.rm = TRUE),
+    .groups = "drop"
+  )
+```
+
+Field temps averaging 
+```{r}
+tidbits%>%
+  filter(DateTime > as.POSIXct("2025-06-16 07:00:00"))%>%
+
+  # Remove days where cages were pulled out for assessment
+  filter(!as.Date(DateTime) %in% as.Date(c(
+    "2025-09-23",
+    "2026-05-28",
+    "2026-08-14", 
+    "2026-01-06"
+  ))) %>%
+  
+  group_by(field_tag)%>%
+  summarize(mean=mean(temp.C), sd=sd(temp.C))
+
+tidbits%>%
+  filter(DateTime > as.POSIXct("2025-06-16 07:00:00"))%>%
+
+  # Remove days where cages were pulled out for assessment
+  filter(!as.Date(DateTime) %in% as.Date(c(
+    "2025-09-23",
+    "2026-05-28",
+    "2026-08-14", 
+    "2026-01-06"
+  ))) %>%
+
+  summarize(mean=mean(temp.C), sd=sd(temp.C))
+
+tidbits%>%
+  filter(DateTime > as.POSIXct("2025-06-16 07:00:00"))%>%
+
+  # Remove days where cages were pulled out for assessment
+  filter(!as.Date(DateTime) %in% as.Date(c(
+    "2025-09-23",
+    "2026-05-28",
+    "2026-08-14", 
+    "2026-01-06"
+  ))) %>%
+
+  summarize(max=max(temp.C), min=min(temp.C))
+
+tidbits%>%
+  filter(DateTime > as.POSIXct("2025-06-16 07:00:00"))%>%
+
+  # Remove days where cages were pulled out for assessment
+  filter(!as.Date(DateTime) %in% as.Date(c(
+    "2025-09-23",
+    "2026-05-28",
+    "2026-08-14", 
+    "2026-01-06"
+  ))) %>%
+
+  arrange(-temp.C)%>%
+  arrange(temp.C)
+  
+```
+
+Calculate in field daily range. 
+```{r}
+diel_range <- tidbits %>%
+  filter(DateTime > as.POSIXct("2025-06-16 07:00:00")) %>%
+
+  # Remove days where cages were pulled out for assessment
+  filter(!as.Date(DateTime) %in% as.Date(c(
+    "2025-09-23",
+    "2026-05-28",
+    "2026-08-14",
+    "2026-01-06"
+  ))) %>%
+
+  # Calculate daily maximum and minimum
+  mutate(Date = as.Date(DateTime)) %>%
+  group_by(Date) %>%
+  summarize(
+    max_temp = max(temp.C, na.rm = TRUE),
+    min_temp = min(temp.C, na.rm = TRUE),
+    diel_range = max_temp - min_temp,
+    .groups = "drop"
+  )
+
+# Calculate average diel temperature range across all days
+diel_range %>%
+  summarize(
+    mean_diel_range = mean(diel_range, na.rm = TRUE),
+    sd_diel_range = sd(diel_range, na.rm = TRUE)
+  )
 ```
 
