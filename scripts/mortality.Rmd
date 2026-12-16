@@ -94,7 +94,7 @@ family_colors <- c(
   "#A6611A",   # brown
   "#74ADD1",   # sky blue
   "#F1B6DA",   # light pink
-  "#404040"   # dark grey
+  "#DC143C"   # dark grey
 )
 ```
 

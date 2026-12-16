@@ -520,7 +520,7 @@ family_colors <- c(
   "#A6611A",   # brown
   "#74ADD1",   # sky blue
   "#F1B6DA",   # light pink
-  "#404040"   # dark grey
+  "#DC143C"   # dark grey
 )
 ```
 
@@ -1082,7 +1082,7 @@ plot_sa <- growth_summary %>%
         strip.text       = element_text(face = "bold"))
 
 ggsave(plot_sa, filename = "figures/size/growth_surfacearea_by_family_treatment.png",
-       width = 6, height = 6)
+       width = 8, height = 6)
 
 ```
 

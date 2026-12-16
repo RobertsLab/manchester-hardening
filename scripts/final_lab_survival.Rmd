@@ -70,7 +70,7 @@ family_colors <- c(
   "#A6611A",   # brown
   "#74ADD1",   # sky blue
   "#F1B6DA",   # light pink
-  "#404040"   # dark grey
+  "#DC143C"   # dark grey
 )
 ```
 
@@ -591,6 +591,7 @@ plot2<-ggplot(data, aes(x = time, y = predicted_mortality, color = family, fill 
   geom_smooth(method = "glm", method.args = list(family = "binomial"), se = FALSE) +
     scale_color_manual(values=family_colors, name = "Family")+
   scale_fill_manual(values=family_colors, name = "Family")+
+  geom_hline(yintercept=0.5, linetype="dashed")+
   labs(
     title = "A",
     y = "Probability of Mortality",
